@@ -1,0 +1,194 @@
+package app.mutadio.ui.shell
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import app.mutadio.BuildConfig
+import app.mutadio.ui.theme.LocalMutadioPalette
+import app.mutadio.ui.theme.MutadioType
+
+@Composable
+fun MutadioApp() {
+    val palette = LocalMutadioPalette.current
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val route = backStackEntry?.destination?.route
+    val selectedTab = tabForRoute(route)
+    val fullScreen = route == Routes.MAP
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = palette.background,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing),
+        ) {
+            if (!fullScreen) {
+                WordmarkBar()
+            }
+
+            Box(modifier = Modifier.weight(1f)) {
+                MutadioNavHost(navController = navController)
+            }
+
+            if (!fullScreen) {
+                if (selectedTab == Tab.EXPLORE || selectedTab == Tab.LIBRARY) {
+                    MiniPlayerSlot()
+                }
+                MutadioTabBar(
+                    selectedTab = selectedTab,
+                    onSelect = { tab ->
+                        navController.navigate(tab.route) {
+                            popUpTo(navController.graph.findStartDestination().id) {
+                                saveState = true
+                            }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WordmarkBar() {
+    val palette = LocalMutadioPalette.current
+    val settingsInteraction = remember { MutableInteractionSource() }
+    val settingsPressed by settingsInteraction.collectIsPressedAsState()
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(56.dp)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "MUTADIO",
+            style = MutadioType.display.copy(fontWeight = FontWeight.Bold),
+            color = palette.accent,
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Text(
+            text = "v${BuildConfig.VERSION_NAME}",
+            style = MutadioType.micro,
+            color = palette.dim,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        Spacer(modifier = Modifier.weight(1f))
+        Box(
+            modifier = Modifier
+                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                .semantics { contentDescription = "Settings" }
+                .background(
+                    if (settingsPressed) palette.accent.copy(alpha = 0.06f) else Color.Transparent,
+                )
+                .clickable(
+                    interactionSource = settingsInteraction,
+                    indication = null,
+                    onClick = {},
+                )
+                .padding(horizontal = 4.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "SET",
+                style = MutadioType.meta,
+                color = palette.mid,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MutadioTabBar(
+    selectedTab: Tab?,
+    onSelect: (Tab) -> Unit,
+) {
+    val palette = LocalMutadioPalette.current
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(palette.surface),
+    ) {
+        HorizontalDivider(thickness = 1.dp, color = palette.line)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
+        ) {
+            Tab.entries.forEach { tab ->
+                val selected = tab == selectedTab
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .selectable(
+                            selected = selected,
+                            onClick = { onSelect(tab) },
+                            role = Role.Tab,
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        )
+                        .semantics { contentDescription = tab.label }
+                        .testTag(tab.testTag),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (selected) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .height(2.dp)
+                                .background(palette.accent),
+                        )
+                    }
+                    Text(
+                        text = tab.label,
+                        style = MutadioType.meta.copy(fontWeight = FontWeight.Medium),
+                        color = if (selected) palette.accent else palette.dim,
+                    )
+                }
+            }
+        }
+    }
+}
