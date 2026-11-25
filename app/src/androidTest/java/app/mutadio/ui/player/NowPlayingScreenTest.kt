@@ -11,6 +11,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -52,6 +53,42 @@ class NowPlayingScreenTest {
     }
 
     @Test
+    fun buffering_shows_pause_with_buffering_state_and_calls_back() {
+        var toggles = 0
+        setScreen(
+            state = PlaybackUiState.Buffering(station),
+            onTogglePlay = { toggles++ },
+        )
+
+        rule.onNodeWithContentDescription("Pause")
+            .assert(
+                SemanticsMatcher.expectValue(
+                    SemanticsProperties.StateDescription,
+                    "Buffering",
+                ),
+            )
+            .performClick()
+
+        rule.runOnIdle {
+            assertEquals(1, toggles)
+        }
+    }
+
+    @Test
+    fun paused_shows_play_with_paused_state() {
+        setScreen(state = PlaybackUiState.Paused(station, null))
+
+        rule.onNodeWithContentDescription("Play")
+            .assertIsDisplayed()
+            .assert(
+                SemanticsMatcher.expectValue(
+                    SemanticsProperties.StateDescription,
+                    "Paused",
+                ),
+            )
+    }
+
+    @Test
     fun meta_line_is_exact_and_the_track_line_is_prefixed() {
         setScreen(state = PlaybackUiState.Playing(station, "Artist — Title"))
 
@@ -69,6 +106,16 @@ class NowPlayingScreenTest {
         )
 
         rule.onNodeWithText("SIGNAL LOST").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Play").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Play unavailable")
+            .assertIsDisplayed()
+            .assertIsNotEnabled()
+            .assert(
+                SemanticsMatcher.expectValue(
+                    SemanticsProperties.StateDescription,
+                    "Signal lost",
+                ),
+            )
         rule.onNodeWithContentDescription("Try next station").assertIsDisplayed()
         rule.onNodeWithText("TRY NEXT STATION").assertIsDisplayed().performClick()
 

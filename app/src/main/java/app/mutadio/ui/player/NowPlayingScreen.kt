@@ -71,7 +71,7 @@ fun NowPlayingScreen(
     val palette = LocalMutadioPalette.current
     val station = state.stationOrNull
     val failed = state is PlaybackUiState.Failed
-    val playing = state is PlaybackUiState.Playing
+    val transport = state.transportMode()
     val status = state.statusLine()
     val receiver = PlayerReceivers.byId(receiverId)
     var sleepMenuOpen by remember { mutableStateOf(false) }
@@ -163,24 +163,41 @@ fun NowPlayingScreen(
                     )
                 }
 
-                TransportButton(
-                    description = if (playing) "Pause" else "Play",
-                    enabled = station != null,
-                    stateText = when {
-                        playing -> "Playing"
-                        station == null -> "Idle"
-                        failed -> "Signal lost"
-                        else -> "Paused"
-                    },
-                    borderColor = if (playing) palette.accent else palette.line,
-                    onClick = onTogglePlay,
-                    modifier = Modifier.testTag("player-play"),
-                ) {
-                    PlayPauseGlyph(
-                        playing = playing,
-                        color = if (station != null) palette.accent else palette.dim,
-                        modifier = Modifier.size(22.dp),
-                    )
+                when (transport) {
+                    TransportMode.NONE -> Spacer(modifier = Modifier.size(48.dp))
+
+                    TransportMode.UNAVAILABLE -> TransportButton(
+                        description = "Play unavailable",
+                        enabled = false,
+                        stateText = state.transportStateDescription(),
+                        borderColor = palette.line,
+                        onClick = {},
+                        modifier = Modifier.testTag("player-play"),
+                    ) {
+                        PlayPauseGlyph(
+                            playing = false,
+                            color = palette.dim,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+
+                    TransportMode.PAUSE, TransportMode.PLAY -> TransportButton(
+                        description = if (transport == TransportMode.PAUSE) "Pause" else "Play",
+                        stateText = state.transportStateDescription(),
+                        borderColor = if (transport == TransportMode.PAUSE) {
+                            palette.accent
+                        } else {
+                            palette.line
+                        },
+                        onClick = onTogglePlay,
+                        modifier = Modifier.testTag("player-play"),
+                    ) {
+                        PlayPauseGlyph(
+                            playing = transport == TransportMode.PAUSE,
+                            color = palette.accent,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
                 }
 
                 TransportButton(
