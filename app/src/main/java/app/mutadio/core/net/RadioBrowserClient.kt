@@ -2,6 +2,7 @@ package app.mutadio.core.net
 
 import app.mutadio.core.data.DirectoryCache
 import app.mutadio.core.data.DirectoryResult
+import app.mutadio.core.explore.DiscoveryQuery
 import app.mutadio.core.model.Discovery
 import app.mutadio.core.model.Station
 import app.mutadio.core.model.StationFilters
@@ -64,13 +65,13 @@ class RadioBrowserClient(
         filters: StationFilters,
         limit: Int,
     ): DirectoryResult<List<Station>> {
-        val params = discoveryParams(kind, filters, limit)
+        val query = DiscoveryQuery.build(kind, filters, limit)
         return cached(
-            key = cacheKey(SEARCH_PATH, params),
+            key = cacheKey(SEARCH_PATH, query),
             ttlMs = TTL_DISCOVERY,
             decode = { filterStations(decodeStations(it), filters) },
         ) {
-            get(SEARCH_PATH, params)
+            get(SEARCH_PATH, query)
         }
     }
 
@@ -236,13 +237,19 @@ class RadioBrowserClient(
         }
     }
 
-    private suspend fun get(path: String, params: List<Pair<String, String>>): String {
+    private suspend fun get(path: String, params: List<Pair<String, String>>): String =
+        getWithUrl { base -> buildUrl(base, path, params) }
+
+    private suspend fun get(path: String, query: String): String =
+        getWithUrl { base -> buildUrl(base, path, query) }
+
+    private suspend fun getWithUrl(urlFor: (String) -> HttpUrl): String {
         var lastFailure: DirectoryException? = null
         repeat(selector.size) {
             val base = selector.current()
             throttle()
             val request = Request.Builder()
-                .url(buildUrl(base, path, params))
+                .url(urlFor(base))
                 .header("User-Agent", USER_AGENT)
                 .build()
 
@@ -288,35 +295,6 @@ class RadioBrowserClient(
         filters.codec?.trim()?.takeIf { it.isNotEmpty() }?.let { add("codec" to it) }
         if (filters.minBitrateKbps > 0) add("bitrateMin" to filters.minBitrateKbps.toString())
         if (filters.httpsOnly) add("is_https" to "true")
-    }
-
-    private fun discoveryParams(
-        kind: Discovery,
-        filters: StationFilters,
-        limit: Int,
-    ): List<Pair<String, String>> = buildList {
-        addAll(stationParams(filters).filterNot { it.first == "bitrateMin" })
-        when (kind) {
-            Discovery.TRENDING -> {
-                add("order" to "clicktrend")
-                add("reverse" to "true")
-            }
-            Discovery.MOST_LOVED -> {
-                add("order" to "votes")
-                add("reverse" to "true")
-            }
-            Discovery.BEST_QUALITY -> {
-                add("order" to "bitrate")
-                add("reverse" to "true")
-                add("bitrateMin" to maxOf(filters.minBitrateKbps, 192).toString())
-            }
-            Discovery.RECENTLY_VERIFIED -> {
-                add("order" to "lastchecktime")
-                add("reverse" to "true")
-            }
-        }
-        add("hidebroken" to "true")
-        add("limit" to limit.toString())
     }
 
     private fun filterStations(
@@ -385,20 +363,35 @@ class RadioBrowserClient(
             }
             .sortedWith(compareByDescending<TagOption> { it.stationCount }.thenBy { it.name })
 
-    private fun cacheKey(path: String, params: List<Pair<String, String>>): String {
-        val url = buildUrl(selector.current(), path, params)
+    private fun cacheKey(path: String, params: List<Pair<String, String>>): String =
+        cacheKey(buildUrl(selector.current(), path, params))
+
+    private fun cacheKey(path: String, query: String): String =
+        cacheKey(buildUrl(selector.current(), path, query))
+
+    private fun cacheKey(url: HttpUrl): String {
         val query = url.encodedQuery
         return if (query.isNullOrEmpty()) url.encodedPath else "${url.encodedPath}?$query"
     }
 
     private fun buildUrl(base: String, path: String, params: List<Pair<String, String>>): HttpUrl {
-        val builder = "$base/".toHttpUrlOrNull()
-            ?.newBuilder()
-            ?: throw DirectoryException.Offline(IllegalArgumentException("invalid directory mirror: $base"))
+        val builder = baseBuilder(base)
         builder.addPathSegments(path.trim('/'))
         params.forEach { (name, value) -> builder.addQueryParameter(name, value) }
         return builder.build()
     }
+
+    private fun buildUrl(base: String, path: String, query: String): HttpUrl {
+        val builder = baseBuilder(base)
+        builder.addPathSegments(path.trim('/'))
+        if (query.isNotEmpty()) builder.encodedQuery(query)
+        return builder.build()
+    }
+
+    private fun baseBuilder(base: String): HttpUrl.Builder =
+        "$base/".toHttpUrlOrNull()
+            ?.newBuilder()
+            ?: throw DirectoryException.Offline(IllegalArgumentException("invalid directory mirror: $base"))
 
     private sealed interface Outcome {
         data class Success(val body: String) : Outcome

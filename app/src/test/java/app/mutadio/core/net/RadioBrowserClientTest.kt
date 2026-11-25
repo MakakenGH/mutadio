@@ -111,6 +111,28 @@ class RadioBrowserClientTest {
     }
 
     @Test
+    fun `discovery uses the shared canonical query`() = runTest {
+        mirrorA.enqueueJson(fixtureBody())
+
+        client.discovery(
+            kind = Discovery.BEST_QUALITY,
+            filters = StationFilters(
+                countryCode = "DE",
+                language = "german",
+                genreTag = "jazz",
+                codec = "MP3",
+                httpsOnly = true,
+            ),
+            limit = 12,
+        )
+
+        assertThat(mirrorA.takeRequest().requestUrl!!.encodedQuery).isEqualTo(
+            "bitrateMin=192&codec=MP3&countrycode=DE&hidebroken=true&is_https=true" +
+                "&language=german&limit=12&offset=0&order=bitrate&reverse=true&tag=jazz",
+        )
+    }
+
+    @Test
     fun `io failure with a warm cache returns cached data`() = runTest {
         val solo = newClient(listOf(mirrorA))
         mirrorA.enqueueJson(fixtureBody())
