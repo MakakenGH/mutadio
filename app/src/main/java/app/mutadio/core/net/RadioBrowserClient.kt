@@ -5,6 +5,7 @@ import app.mutadio.core.data.DirectoryResult
 import app.mutadio.core.model.Discovery
 import app.mutadio.core.model.Station
 import app.mutadio.core.model.StationFilters
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -19,7 +20,9 @@ import java.io.IOException
 
 /**
  * radio-browser.info client with mirror failover, a polite global request
- * spacing, local filtering and a disk fallback for outages.
+ * spacing, local filtering and a disk fallback for outages. Per-method cache
+ * TTLs bound how long a body may be reused as an outage fallback: an entry is
+ * served only within seven TTLs, after which the live failure is surfaced.
  */
 class RadioBrowserClient(
     private val cache: DirectoryCache,
@@ -27,6 +30,7 @@ class RadioBrowserClient(
     private val httpClient: OkHttpClient = HttpFactory.client,
     private val sleeper: suspend (Long) -> Unit = { delay(it) },
     private val clock: () -> Long = System::currentTimeMillis,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : Directory {
 
     private val selector = MirrorSelector(mirrors)
@@ -93,15 +97,14 @@ class RadioBrowserClient(
             val seenIds = mutableSetOf<String>()
             var offset = 0
             while (true) {
-                val page = decodeStations(
-                    get(
-                        SEARCH_PATH,
-                        baseParams + listOf(
-                            "limit" to PAGE_SIZE.toString(),
-                            "offset" to offset.toString(),
-                        ),
+                val body = get(
+                    SEARCH_PATH,
+                    baseParams + listOf(
+                        "limit" to PAGE_SIZE.toString(),
+                        "offset" to offset.toString(),
                     ),
                 )
+                val page = withContext(ioDispatcher) { decodeStations(body) }
                 if (page.isEmpty()) break
                 val newDtos = page.filter { seenIds.add(it.stationUuid) }
                 if (newDtos.isEmpty()) break
@@ -109,7 +112,9 @@ class RadioBrowserClient(
                 offset += page.size
                 if (filterStations(collected, filters, limit).size >= limit) break
             }
-            directoryJson.encodeToString(ListSerializer(StationDto.serializer()), collected)
+            withContext(ioDispatcher) {
+                directoryJson.encodeToString(ListSerializer(StationDto.serializer()), collected)
+            }
         }
     }
 
@@ -204,28 +209,28 @@ class RadioBrowserClient(
                 throw DirectoryException.Parse(e)
             }
             val data = try {
-                decode(body)
+                withContext(ioDispatcher) { decode(body) }
             } catch (e: DirectoryException) {
                 throw e
             } catch (e: Exception) {
                 throw DirectoryException.Parse(e)
             }
             try {
-                cache.write(key, body)
+                withContext(ioDispatcher) { cache.write(key, body) }
             } catch (_: Exception) {
                 // A cache write failure must not hide a successful directory read.
             }
             return DirectoryResult(data, fromCache = false)
         } catch (e: DirectoryException) {
-            // Prefer a still-fresh entry, then any older body; either way the
-            // result is an outage fallback that the UI badges as cached.
-            val cachedBody = cache.read(key, ttlMs) ?: cache.readStale(key)
-            if (cachedBody != null) {
-                try {
-                    return DirectoryResult(decode(cachedBody), fromCache = true)
-                } catch (_: Exception) {
-                    // Corrupt or schema-changed cache: surface the live failure.
-                }
+            val cached = withContext(ioDispatcher) {
+                val cachedBody = cache.readStale(
+                    key = key,
+                    maxAgeMs = ttlMs * STALE_REUSE_MULTIPLIER,
+                ) ?: return@withContext null
+                runCatching { decode(cachedBody) }
+            }
+            if (cached != null && cached.isSuccess) {
+                return DirectoryResult(cached.getOrThrow(), fromCache = true)
             }
             throw e
         }
@@ -241,7 +246,7 @@ class RadioBrowserClient(
                 .header("User-Agent", USER_AGENT)
                 .build()
 
-            when (val outcome = withContext(Dispatchers.IO) { execute(request) }) {
+            when (val outcome = withContext(ioDispatcher) { execute(request) }) {
                 is Outcome.Success -> return outcome.body
                 is Outcome.Retry -> {
                     lastFailure = outcome.error
@@ -418,6 +423,7 @@ class RadioBrowserClient(
         private const val STATS_PATH = "json/stats"
 
         private const val MIN_REQUEST_GAP_MS = 300L
+        private const val STALE_REUSE_MULTIPLIER = 7L
         private const val RANDOM_POOL_SIZE = 20
         private const val PAGE_SIZE = 100
         private const val MAX_TAG_LENGTH = 40

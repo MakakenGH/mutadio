@@ -30,8 +30,18 @@ class DirectoryCache(
         return entry.body.takeIf { age <= ttlMs }
     }
 
-    /** Returns the body regardless of age; the client marks it as cached. */
-    fun readStale(key: String): String? = readEntry(key)?.body
+    /**
+     * Returns a previously stored body for outage fallback. When [maxAgeMs] is
+     * set, the body is returned only while it is within that offline-reuse
+     * horizon; beyond it the entry is too old to present as current. Passing
+     * null disables the age check.
+     */
+    fun readStale(key: String, maxAgeMs: Long? = null): String? {
+        val entry = readEntry(key) ?: return null
+        if (maxAgeMs == null) return entry.body
+        val age = clock() - entry.savedAtMs
+        return entry.body.takeIf { age <= maxAgeMs }
+    }
 
     private fun readEntry(key: String): CacheEntry? {
         val text = readFileOrNull(fileFor(key)) ?: return null

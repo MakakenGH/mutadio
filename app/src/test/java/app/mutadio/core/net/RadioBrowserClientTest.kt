@@ -25,10 +25,11 @@ class RadioBrowserClientTest {
     private lateinit var mirrorA: MockWebServer
     private lateinit var mirrorB: MockWebServer
     private lateinit var client: RadioBrowserClient
+    private var cacheNow = 1_700_000_000_000L
 
     @Before
     fun setUp() {
-        cache = DirectoryCache(temporaryFolder.newFolder("directory-cache"))
+        cache = DirectoryCache(temporaryFolder.newFolder("directory-cache")) { cacheNow }
         httpClient = HttpFactory.create(temporaryFolder.newFolder("http-cache"))
         mirrorA = MockWebServer().apply { start() }
         mirrorB = MockWebServer().apply { start() }
@@ -120,6 +121,29 @@ class RadioBrowserClientTest {
 
         assertThat(cached.fromCache).isTrue()
         assertThat(cached.data).isEqualTo(fresh.data)
+    }
+
+    @Test
+    fun `stale cache is served only inside the offline reuse horizon`() = runTest {
+        val solo = newClient(listOf(mirrorA))
+        mirrorA.enqueueJson(fixtureBody())
+        val fresh = solo.search("jazz", StationFilters())
+
+        // Older than the 24 h fresh TTL, but inside the 7 x TTL outage horizon.
+        cacheNow += 6L * DAY_MS
+        mirrorA.enqueue(MockResponse().setResponseCode(503))
+        val cached = solo.search("jazz", StationFilters())
+
+        assertThat(cached.fromCache).isTrue()
+        assertThat(cached.data).isEqualTo(fresh.data)
+
+        // Beyond 7 x 24 h the body is too old to present as current.
+        cacheNow += 2L * DAY_MS
+        mirrorA.enqueue(MockResponse().setResponseCode(503))
+        val error = runCatching { solo.search("jazz", StationFilters()) }.exceptionOrNull()
+
+        assertThat(error).isInstanceOf(DirectoryException.Server::class.java)
+        assertThat((error as DirectoryException.Server).code).isEqualTo(503)
     }
 
     @Test
@@ -346,6 +370,8 @@ class RadioBrowserClientTest {
         }
 
     private companion object {
+        const val DAY_MS = 24L * 60L * 60L * 1000L
+
         val STATION_SECURE = """
             {"stationuuid":"secure","name":"Secure Radio","url":"https://secure.example/live",
              "url_resolved":"https://secure.example/live","homepage":null,"favicon":null,

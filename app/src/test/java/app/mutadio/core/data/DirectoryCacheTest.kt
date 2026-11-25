@@ -65,6 +65,24 @@ class DirectoryCacheTest {
     }
 
     @Test
+    fun `readStale honours an optional maximum age`() {
+        val (cache, _) = newCache()
+        val key = "https://de1.api.radio-browser.info/json/languages"
+        val body = """[{"name":"german","stationcount":1}]"""
+
+        cache.write(key, body)
+        now += 6L * 24L * 60L * 60L * 1000L
+
+        assertThat(cache.read(key, twentyFourHours)).isNull()
+        assertThat(cache.readStale(key, 7L * twentyFourHours)).isEqualTo(body)
+
+        now += 2L * 24L * 60L * 60L * 1000L
+
+        assertThat(cache.readStale(key, 7L * twentyFourHours)).isNull()
+        assertThat(cache.readStale(key)).isEqualTo(body)
+    }
+
+    @Test
     fun `body is stored under a sha-1 file name`() {
         val (cache, directory) = newCache()
 
