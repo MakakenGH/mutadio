@@ -4,7 +4,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -61,6 +65,36 @@ class ExploreScreenTest {
         rule.onNodeWithText("WREK Atlanta").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("UNITED STATES · 128 KBPS · MP3").performScrollTo().assertIsDisplayed()
         rule.onNodeWithContentDescription("Favourite WREK Atlanta").performClick()
+
+        rule.runOnIdle {
+            assertEquals(station, toggled)
+        }
+    }
+
+    @Test
+    fun favourite_station_shows_filled_star_and_state_description() {
+        var toggled: Station? = null
+        val station = fixtureStation()
+
+        setExplore(
+            initial = fixtureState().copy(
+                home = HomeFeed(
+                    trending = listOf(station),
+                    loved = emptyList(),
+                    quality = emptyList(),
+                    verified = emptyList(),
+                    fromCache = false,
+                ),
+            ),
+            onToggleFavourite = { toggled = it },
+            favouriteIds = setOf(station.id),
+        )
+
+        rule.onNodeWithContentDescription("Favourite WREK Atlanta")
+            .performScrollTo()
+            .assertIsSelected()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Favourite"))
+            .performClick()
 
         rule.runOnIdle {
             assertEquals(station, toggled)
@@ -136,6 +170,7 @@ class ExploreScreenTest {
         onQueryChange: (String) -> Unit = {},
         onToggleFavourite: (Station) -> Unit = {},
         onApplyFilters: (StationFilters) -> Unit = {},
+        favouriteIds: Set<String> = emptySet(),
     ) {
         rule.setContent {
             var state by remember { mutableStateOf(initial) }
@@ -156,6 +191,7 @@ class ExploreScreenTest {
                         state = state.copy(filters = it, showFilters = false)
                     },
                     onSpin = {},
+                    favouriteIds = favouriteIds,
                 )
             }
         }

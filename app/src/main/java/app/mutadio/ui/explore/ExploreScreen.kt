@@ -74,6 +74,7 @@ fun ExploreScreen(
     onCloseFilters: () -> Unit,
     onApplyFilters: (StationFilters) -> Unit,
     onSpin: () -> Unit,
+    favouriteIds: Set<String> = emptySet(),
 ) {
     val palette = LocalMutadioPalette.current
     var picker by remember { mutableStateOf<PickerKind?>(null) }
@@ -124,12 +125,14 @@ fun ExploreScreen(
                 },
                 onOpenStation = onOpenStation,
                 onToggleFavourite = onToggleFavourite,
+                favouriteIds = favouriteIds,
             )
         } else {
             SearchResults(
                 state = state,
                 onOpenStation = onOpenStation,
                 onToggleFavourite = onToggleFavourite,
+                favouriteIds = favouriteIds,
             )
         }
 
@@ -449,6 +452,7 @@ private fun ExploreRails(
     onToggleRail: (String) -> Unit,
     onOpenStation: (Station) -> Unit,
     onToggleFavourite: (Station) -> Unit,
+    favouriteIds: Set<String>,
 ) {
     if (home == null) {
         if (!hasError) Stock()
@@ -485,7 +489,7 @@ private fun ExploreRails(
                 stations.forEachIndexed { stationIndex, station ->
                     StationRow(
                         station = station,
-                        isFavourite = false,
+                        isFavourite = station.id in favouriteIds,
                         onOpen = { onOpenStation(station) },
                         onToggleFavourite = { onToggleFavourite(station) },
                     )
@@ -499,7 +503,7 @@ private fun ExploreRails(
                 items(stations, key = { it.id }) { station ->
                     StationRow(
                         station = station,
-                        isFavourite = false,
+                        isFavourite = station.id in favouriteIds,
                         onOpen = { onOpenStation(station) },
                         onToggleFavourite = { onToggleFavourite(station) },
                         modifier = Modifier.width(312.dp),
@@ -515,6 +519,7 @@ private fun SearchResults(
     state: ExploreUiState,
     onOpenStation: (Station) -> Unit,
     onToggleFavourite: (Station) -> Unit,
+    favouriteIds: Set<String>,
 ) {
     val palette = LocalMutadioPalette.current
 
@@ -534,7 +539,7 @@ private fun SearchResults(
             state.results.forEachIndexed { index, station ->
                 StationRow(
                     station = station,
-                    isFavourite = false,
+                    isFavourite = station.id in favouriteIds,
                     onOpen = { onOpenStation(station) },
                     onToggleFavourite = { onToggleFavourite(station) },
                 )

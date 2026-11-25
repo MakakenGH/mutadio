@@ -86,6 +86,7 @@ internal fun MutadioNavHost(
                 onCloseFilters = exploreViewModel::closeFilters,
                 onApplyFilters = exploreViewModel::applyFilters,
                 onSpin = exploreViewModel::spin,
+                favouriteIds = libraryState.favourites.map { it.station.id }.toSet(),
             )
         }
         composable(Routes.MAP) { MapPlaceholder() }
