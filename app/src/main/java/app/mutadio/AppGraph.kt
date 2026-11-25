@@ -7,6 +7,10 @@ import app.mutadio.core.data.SettingsRepository
 import app.mutadio.core.explore.ExploreRepository
 import app.mutadio.core.net.HttpFactory
 import app.mutadio.core.net.RadioBrowserClient
+import app.mutadio.playback.PlaybackRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import java.io.File
 
 /**
@@ -28,4 +32,14 @@ class AppGraph(context: Context) {
     )
 
     val exploreRepository = ExploreRepository(directory)
+
+    private val playbackScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    val playbackRepository = PlaybackRepository(
+        context = appContext,
+        scope = playbackScope,
+        directory = directory,
+        settings = settingsRepository,
+        library = libraryRepository,
+    )
 }

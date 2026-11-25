@@ -103,9 +103,13 @@ private fun MutadioShell(graph: AppGraph) {
         }
     }
 
+    LaunchedEffect(graph.playbackRepository) {
+        graph.playbackRepository.connect()
+    }
+
     LaunchedEffect(exploreViewModel) {
         exploreViewModel.spins.collect { station ->
-            graph.libraryRepository.recordPlayed(station)
+            graph.playbackRepository.tune(station)
             navController.navigate(Routes.PLAYER) { launchSingleTop = true }
         }
     }

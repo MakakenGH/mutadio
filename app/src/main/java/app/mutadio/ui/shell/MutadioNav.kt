@@ -106,6 +106,6 @@ internal fun MutadioNavHost(
 }
 
 private fun NavHostController.openStation(graph: AppGraph, station: Station) {
-    graph.libraryRepository.recordPlayed(station)
+    graph.playbackRepository.tune(station)
     navigate(Routes.PLAYER) { launchSingleTop = true }
 }
