@@ -1,5 +1,6 @@
 package app.mutadio.ui.shell
 
+import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -23,32 +24,91 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import app.mutadio.AppGraph
 import app.mutadio.BuildConfig
+import app.mutadio.ui.explore.ExploreViewModel
+import app.mutadio.ui.library.LibraryViewModel
 import app.mutadio.ui.theme.LocalMutadioPalette
+import app.mutadio.ui.theme.MutadioTheme
 import app.mutadio.ui.theme.MutadioType
+import kotlinx.coroutines.flow.collect
 
 @Composable
-fun MutadioApp() {
+fun MutadioApp(graph: AppGraph) {
+    val settings by graph.settingsRepository.settings.collectAsStateWithLifecycle()
+
+    MutadioTheme(accent = settings.accent) {
+        MutadioShell(graph)
+    }
+}
+
+@Composable
+private fun MutadioShell(graph: AppGraph) {
     val palette = LocalMutadioPalette.current
     val navController = rememberNavController()
+    val context = LocalContext.current
+
+    val exploreViewModel: ExploreViewModel = viewModel(
+        factory = remember(graph) {
+            viewModelFactory {
+                initializer {
+                    ExploreViewModel(graph.exploreRepository, graph.settingsRepository)
+                }
+            }
+        },
+    )
+    val libraryViewModel: LibraryViewModel = viewModel(
+        factory = remember(graph) {
+            viewModelFactory {
+                initializer { LibraryViewModel(graph.libraryRepository) }
+            }
+        },
+    )
+    val exploreState by exploreViewModel.state.collectAsStateWithLifecycle()
+    val libraryState by libraryViewModel.state.collectAsStateWithLifecycle()
+
     val backStackEntry by navController.currentBackStackEntryAsState()
     val route = backStackEntry?.destination?.route
     val selectedTab = tabForRoute(route)
     val fullScreen = route == Routes.MAP
+
+    val exportLibrary: () -> Unit = remember(libraryViewModel, context) {
+        {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "Mutadio library")
+                putExtra(Intent.EXTRA_TEXT, libraryViewModel.exportJson())
+            }
+            context.startActivity(Intent.createChooser(intent, "Export library"))
+        }
+    }
+
+    LaunchedEffect(exploreViewModel) {
+        exploreViewModel.spins.collect { station ->
+            graph.libraryRepository.recordPlayed(station)
+            navController.navigate(Routes.PLAYER) { launchSingleTop = true }
+        }
+    }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -64,7 +124,15 @@ fun MutadioApp() {
             }
 
             Box(modifier = Modifier.weight(1f)) {
-                MutadioNavHost(navController = navController)
+                MutadioNavHost(
+                    navController = navController,
+                    graph = graph,
+                    exploreViewModel = exploreViewModel,
+                    exploreState = exploreState,
+                    libraryViewModel = libraryViewModel,
+                    libraryState = libraryState,
+                    onExport = exportLibrary,
+                )
             }
 
             if (!fullScreen) {

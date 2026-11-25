@@ -19,13 +19,35 @@ data class HomeFeed(
 )
 
 /**
+ * The Explore use cases the UI depends on. Kept as an interface so ViewModel
+ * tests can substitute a scripted source without HTTP or disk.
+ */
+interface ExploreSource {
+    suspend fun home(filters: StationFilters): HomeFeed
+
+    suspend fun search(
+        query: String,
+        filters: StationFilters,
+        offset: Int = 0,
+    ): DirectoryResult<List<Station>>
+
+    suspend fun spin(filters: StationFilters): DirectoryResult<Station?>
+
+    suspend fun countries(): DirectoryResult<List<CountryOption>>
+
+    suspend fun languages(): DirectoryResult<List<LanguageOption>>
+
+    suspend fun genres(): List<String>
+}
+
+/**
  * Explore-facing use cases over [Directory]. Rails load sequentially because
  * the directory client applies a global request spacing. A single failed rail
  * becomes an empty rail; only a total rail outage is surfaced as an error.
  */
-class ExploreRepository(private val directory: Directory) {
+class ExploreRepository(private val directory: Directory) : ExploreSource {
 
-    suspend fun home(filters: StationFilters): HomeFeed {
+    override suspend fun home(filters: StationFilters): HomeFeed {
         var failures = 0
         var lastFailure: DirectoryException? = null
         var fromCache = false
@@ -57,13 +79,13 @@ class ExploreRepository(private val directory: Directory) {
         )
     }
 
-    suspend fun search(
+    override suspend fun search(
         query: String,
         filters: StationFilters,
-        offset: Int = 0,
+        offset: Int,
     ): DirectoryResult<List<Station>> = directory.search(query, filters, offset = offset)
 
-    suspend fun spin(filters: StationFilters): DirectoryResult<Station?> = directory.random(filters)
+    override suspend fun spin(filters: StationFilters): DirectoryResult<Station?> = directory.random(filters)
 
     suspend fun byCountry(
         code: String,
@@ -79,16 +101,16 @@ class ExploreRepository(private val directory: Directory) {
     ): DirectoryResult<List<Station>> =
         directory.search("", filters.copy(genreTag = tag), limit = limit)
 
-    suspend fun countries(): DirectoryResult<List<CountryOption>> = directory.countries()
+    override suspend fun countries(): DirectoryResult<List<CountryOption>> = directory.countries()
 
-    suspend fun languages(): DirectoryResult<List<LanguageOption>> = directory.languages()
+    override suspend fun languages(): DirectoryResult<List<LanguageOption>> = directory.languages()
 
     /**
      * The curated genres, in their documented order, limited to tags the
      * directory actually knows. A directory failure falls back to the full
      * curated list so the picker still works offline.
      */
-    suspend fun genres(): List<String> {
+    override suspend fun genres(): List<String> {
         val available = try {
             directory.genres(limit = GENRE_TAG_LIMIT).data
         } catch (_: DirectoryException) {

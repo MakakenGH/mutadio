@@ -5,17 +5,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.core.view.WindowCompat
 import app.mutadio.ui.shell.MutadioApp
-import app.mutadio.ui.theme.MutadioTheme
 
 class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        val graph = (application as MutadioApplication).graph
         setContent {
-            MutadioTheme {
-                MutadioApp()
-            }
+            MutadioApp(graph = graph)
         }
     }
 }
