@@ -13,6 +13,9 @@ import app.mutadio.ui.explore.ExploreViewModel
 import app.mutadio.ui.library.LibraryScreen
 import app.mutadio.ui.library.LibraryUiState
 import app.mutadio.ui.library.LibraryViewModel
+import app.mutadio.ui.player.NowPlayingScreen
+import app.mutadio.ui.player.PlayerUiState
+import app.mutadio.ui.player.PlayerViewModel
 
 enum class Tab {
     EXPLORE,
@@ -63,6 +66,8 @@ internal fun MutadioNavHost(
     exploreState: ExploreUiState,
     libraryViewModel: LibraryViewModel,
     libraryState: LibraryUiState,
+    playerViewModel: PlayerViewModel,
+    playerState: PlayerUiState,
     onExport: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -90,7 +95,23 @@ internal fun MutadioNavHost(
             )
         }
         composable(Routes.MAP) { MapPlaceholder() }
-        composable(Routes.PLAYER) { NowPlaceholder() }
+        composable(Routes.PLAYER) {
+            NowPlayingScreen(
+                state = playerState.playback,
+                isFavourite = playerState.isFavourite,
+                receiverId = playerState.receiverId,
+                // Task 9 passes the real ReceiverPanel here; until then the
+                // screen's station-initials placeholder is the whole panel.
+                visualizer = {},
+                onTogglePlay = playerViewModel::togglePlay,
+                onToggleFavourite = playerViewModel::toggleFavourite,
+                onSleep = playerViewModel::setSleep,
+                onNextReceiver = playerViewModel::nextReceiver,
+                onSpin = exploreViewModel::spin,
+                sleepActive = playerState.sleepActive,
+                sleepRemainingMs = playerState.sleepRemainingMs,
+            )
+        }
         composable(Routes.LIBRARY) {
             LibraryScreen(
                 favourites = libraryState.favourites,

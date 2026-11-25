@@ -11,11 +11,6 @@ import app.mutadio.ui.theme.LocalMutadioPalette
 import app.mutadio.ui.theme.MutadioType
 
 @Composable
-internal fun NowPlaceholder() {
-    PaddedPlaceholder("NOW")
-}
-
-@Composable
 internal fun MapPlaceholder() {
     PaddedPlaceholder("MAP")
 }

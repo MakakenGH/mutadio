@@ -148,6 +148,36 @@ class PlaybackFallbackTest {
         }
     }
 
+    @Test
+    fun rejected_tune_publishes_failed_instead_of_staying_tuning() {
+        val station = deadStation("rejected-tune-test").copy(
+            url = "ftp://127.0.0.1/never.mp3",
+            resolvedUrl = null,
+        )
+        val originalLibrary = library.exportJson()
+        val originalLastStation = settings.settings.value.lastStationId
+
+        try {
+            runBlocking {
+                instrumentation.runOnMainSync {
+                    repository.connect()
+                    repository.tune(station)
+                }
+
+                val failed = withTimeout(10_000) {
+                    repository.state.first { it is PlaybackUiState.Failed }
+                } as PlaybackUiState.Failed
+
+                assertEquals(station.id, failed.station.id)
+                assertNull(failed.next)
+            }
+        } finally {
+            stopRepository()
+            library.importJson(originalLibrary)
+            settings.update { it.copy(lastStationId = originalLastStation) }
+        }
+    }
+
     private fun buildController(): MediaController {
         val context = application.applicationContext
         return MediaController.Builder(

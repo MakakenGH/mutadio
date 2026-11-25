@@ -23,6 +23,18 @@ sealed interface PlaybackUiState {
     data class Failed(val station: Station, val next: Station?) : PlaybackUiState
 }
 
+/** The station this state presents, or null while idle. */
+val PlaybackUiState.stationOrNull: Station?
+    get() = when (this) {
+        PlaybackUiState.Idle -> null
+        is PlaybackUiState.Tuning -> station
+        is PlaybackUiState.Buffering -> station
+        is PlaybackUiState.Playing -> station
+        is PlaybackUiState.Paused -> station
+        is PlaybackUiState.Retrying -> station
+        is PlaybackUiState.Failed -> station
+    }
+
 /**
  * Transport DTO for [PlaybackUiState] across a MediaController custom command.
  * MediaController cannot forward Kotlin sealed states, and losing retry/failure

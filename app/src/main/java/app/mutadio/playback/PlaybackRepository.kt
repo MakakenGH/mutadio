@@ -47,16 +47,16 @@ class PlaybackRepository(
     private val directory: Directory,
     private val settings: SettingsRepository,
     @Suppress("UNUSED_PARAMETER") library: LibraryRepository,
-) {
+) : PlaybackSource {
 
     private val mutableState = MutableStateFlow<PlaybackUiState>(PlaybackUiState.Idle)
-    val state: StateFlow<PlaybackUiState> = mutableState.asStateFlow()
+    override val state: StateFlow<PlaybackUiState> = mutableState.asStateFlow()
 
     private val mutableSleepRemainingMs = MutableStateFlow(0L)
-    val sleepRemainingMs: StateFlow<Long> = mutableSleepRemainingMs.asStateFlow()
+    override val sleepRemainingMs: StateFlow<Long> = mutableSleepRemainingMs.asStateFlow()
 
     private val mutableSleepActive = MutableStateFlow(false)
-    val isSleepActive: StateFlow<Boolean> = mutableSleepActive.asStateFlow()
+    override val isSleepActive: StateFlow<Boolean> = mutableSleepActive.asStateFlow()
 
     private var controller: MediaController? = null
     private var connecting = false
@@ -158,7 +158,7 @@ class PlaybackRepository(
         )
     }
 
-    fun tune(station: Station, queue: List<Station> = emptyList()) {
+    override fun tune(station: Station, queue: List<Station>) {
         userTuned = true
         restoreJob?.cancel()
         restoreJob = null
@@ -171,7 +171,7 @@ class PlaybackRepository(
         }
     }
 
-    fun toggle() {
+    override fun toggle() {
         val current = mutableState.value
         val connected = controller
         if (connected == null) {
@@ -179,7 +179,8 @@ class PlaybackRepository(
             return
         }
         if (current is PlaybackUiState.Paused) {
-            if (connected.mediaItemCount == 0) {
+            val playerIdle = connected.playbackState == Player.STATE_IDLE
+            if (PlaybackResumePolicy.requiresTune(connected.mediaItemCount, playerIdle)) {
                 tune(current.station)
             } else {
                 connected.play()
@@ -193,11 +194,11 @@ class PlaybackRepository(
         }
     }
 
-    fun next() {
+    override fun next() {
         send(PlaybackService.ACTION_NEXT)
     }
 
-    fun stop() {
+    override fun stop() {
         userTuned = true
         restoreJob?.cancel()
         restoreJob = null
@@ -209,7 +210,7 @@ class PlaybackRepository(
         mutableState.value = PlaybackUiState.Idle
     }
 
-    fun setSleepTimer(minutes: Int?) {
+    override fun setSleepTimer(minutes: Int?) {
         if (minutes == null || minutes <= 0) {
             cancelSleepTimer()
             return
@@ -221,7 +222,7 @@ class PlaybackRepository(
         startSleepCountdown(minutes)
     }
 
-    fun cancelSleepTimer(): Boolean {
+    override fun cancelSleepTimer(): Boolean {
         val wasActive = mutableSleepActive.value
         if (wasActive) send(PlaybackService.ACTION_CANCEL_SLEEP)
         sleepJob?.cancel()
@@ -232,8 +233,9 @@ class PlaybackRepository(
     }
 
     private fun sendTune(station: Station, queue: List<Station>) {
-        send(
-            PlaybackService.ACTION_TUNE,
+        val connected = controller ?: return
+        val future = connected.sendCustomCommand(
+            SessionCommand(PlaybackService.ACTION_TUNE, Bundle.EMPTY),
             Bundle().apply {
                 putString(
                     PlaybackService.ARG_STATION,
@@ -245,6 +247,32 @@ class PlaybackRepository(
                 )
             },
         )
+        future.addListener(
+            {
+                val result = try {
+                    future.get()
+                } catch (_: Exception) {
+                    null
+                }
+                if (result == null || result.resultCode != SessionResult.RESULT_SUCCESS) {
+                    rejectTune(station)
+                }
+            },
+            ContextCompat.getMainExecutor(context),
+        )
+    }
+
+    /**
+     * A rejected TUNE (a station with no playable URL) would otherwise leave
+     * the local state in Tuning forever because the service never publishes a
+     * snapshot for it.
+     */
+    private fun rejectTune(station: Station) {
+        val current = mutableState.value
+        if (current is PlaybackUiState.Tuning && current.station.id == station.id) {
+            Log.w(TAG, "tune rejected for ${station.name}; presenting Failed")
+            mutableState.value = PlaybackUiState.Failed(station, null)
+        }
     }
 
     private fun send(action: String, args: Bundle = Bundle.EMPTY) {

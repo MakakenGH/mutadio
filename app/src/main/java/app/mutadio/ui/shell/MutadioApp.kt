@@ -48,6 +48,7 @@ import app.mutadio.AppGraph
 import app.mutadio.BuildConfig
 import app.mutadio.ui.explore.ExploreViewModel
 import app.mutadio.ui.library.LibraryViewModel
+import app.mutadio.ui.player.PlayerViewModel
 import app.mutadio.ui.theme.LocalMutadioPalette
 import app.mutadio.ui.theme.MutadioTheme
 import app.mutadio.ui.theme.MutadioType
@@ -84,8 +85,22 @@ private fun MutadioShell(graph: AppGraph) {
             }
         },
     )
+    val playerViewModel: PlayerViewModel = viewModel(
+        factory = remember(graph) {
+            viewModelFactory {
+                initializer {
+                    PlayerViewModel(
+                        playback = graph.playbackRepository,
+                        library = graph.libraryRepository,
+                        settings = graph.settingsRepository,
+                    )
+                }
+            }
+        },
+    )
     val exploreState by exploreViewModel.state.collectAsStateWithLifecycle()
     val libraryState by libraryViewModel.state.collectAsStateWithLifecycle()
+    val playerState by playerViewModel.state.collectAsStateWithLifecycle()
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val route = backStackEntry?.destination?.route
@@ -135,23 +150,31 @@ private fun MutadioShell(graph: AppGraph) {
                     exploreState = exploreState,
                     libraryViewModel = libraryViewModel,
                     libraryState = libraryState,
+                    playerViewModel = playerViewModel,
+                    playerState = playerState,
                     onExport = exportLibrary,
                 )
             }
 
             if (!fullScreen) {
                 if (selectedTab == Tab.EXPLORE || selectedTab == Tab.LIBRARY) {
-                    MiniPlayerSlot()
+                    MiniPlayerSlot(
+                        state = playerState.playback,
+                        onOpen = {
+                            navController.navigate(Routes.PLAYER) { launchSingleTop = true }
+                        },
+                        onTogglePlay = playerViewModel::togglePlay,
+                    )
                 }
                 MutadioTabBar(
                     selectedTab = selectedTab,
                     onSelect = { tab ->
+                        // Top-level tabs replace the current destination. The
+                        // saved-stack form restored PLAYER on top of Explore
+                        // after a station had been opened from there.
                         navController.navigate(tab.route) {
-                            popUpTo(navController.graph.findStartDestination().id) {
-                                saveState = true
-                            }
+                            popUpTo(navController.graph.findStartDestination().id)
                             launchSingleTop = true
-                            restoreState = true
                         }
                     },
                 )
