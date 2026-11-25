@@ -1,10 +1,17 @@
 package app.mutadio.core.data
 
+import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+
+/**
+ * Shared configuration for local JSON snapshots. Ignoring unknown keys lets a
+ * newer release add fields without invalidating files written by an older one.
+ */
+internal val localJson = Json { ignoreUnknownKeys = true }
 
 /**
  * Atomic whole-file JSON storage. Later tasks use this for the library and
