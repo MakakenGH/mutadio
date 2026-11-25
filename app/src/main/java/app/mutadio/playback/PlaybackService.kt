@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Process
 import android.util.Log
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -13,12 +14,14 @@ import androidx.media3.common.Metadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.extractor.metadata.icy.IcyInfo
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import app.mutadio.MainActivity
 import app.mutadio.MutadioApplication
@@ -45,6 +48,7 @@ import kotlinx.coroutines.launch
  * a JSON [PlaybackSnapshot] custom command. Controllers can request the current
  * snapshot and send tune/next/stop/sleep commands back.
  */
+@androidx.annotation.OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -76,6 +80,7 @@ class PlaybackService : MediaSessionService() {
         ACTION_SLEEP,
         ACTION_CANCEL_SLEEP,
         ACTION_REQUEST_STATE,
+        ACTION_RESTORE_PAUSED,
     ).map { SessionCommand(it, Bundle.EMPTY) }
 
     override fun onCreate() {
@@ -147,6 +152,13 @@ class PlaybackService : MediaSessionService() {
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
         ): MediaSession.ConnectionResult {
+            if (!isTrustedController(controller)) {
+                return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                    .setAvailableSessionCommands(
+                        MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS,
+                    )
+                    .build()
+            }
             val available = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
                 .buildUpon()
                 .apply { customCommands.forEach(::add) }
@@ -162,6 +174,11 @@ class PlaybackService : MediaSessionService() {
             customCommand: SessionCommand,
             args: Bundle,
         ): ListenableFuture<SessionResult> {
+            if (!isTrustedController(controller)) {
+                return Futures.immediateFuture(
+                    SessionResult(SessionError.ERROR_NOT_SUPPORTED),
+                )
+            }
             val result = when (customCommand.customAction) {
                 ACTION_TUNE -> tuneFromCommand(args)
                 ACTION_NEXT -> {
@@ -175,6 +192,7 @@ class PlaybackService : MediaSessionService() {
                 ACTION_SLEEP -> {
                     val minutes = args.getInt(ARG_MINUTES, 0)
                     if (minutes > 0) {
+                        player.volume = 1f
                         sleepTimer?.start(minutes)
                         SessionResult.RESULT_SUCCESS
                     } else {
@@ -189,6 +207,7 @@ class PlaybackService : MediaSessionService() {
                     sendSnapshot(controller)
                     SessionResult.RESULT_SUCCESS
                 }
+                ACTION_RESTORE_PAUSED -> restorePausedFromCommand(args)
                 else -> SessionResult.RESULT_ERROR_NOT_SUPPORTED
             }
             return Futures.immediateFuture(SessionResult(result))
@@ -212,6 +231,7 @@ class PlaybackService : MediaSessionService() {
                         candidateIndex = 0
                         fallback.reset(candidates.size)
                     }
+                    persistLastStation(station)
                     if (player.isPlaying) {
                         publishPlaying(station)
                     } else if (!player.playWhenReady && uiState !is PlaybackUiState.Failed) {
@@ -221,7 +241,26 @@ class PlaybackService : MediaSessionService() {
                 Player.STATE_ENDED -> {
                     if (uiState !is PlaybackUiState.Failed) fail(station)
                 }
-                Player.STATE_IDLE -> Unit
+                Player.STATE_IDLE -> {
+                    if (uiState is PlaybackUiState.Failed ||
+                        fallbackActive ||
+                        retryJob?.isActive == true
+                    ) {
+                        return
+                    }
+                    if (currentStation == null) return
+                    Log.i(TAG, "external stop; presenting Idle")
+                    retryJob?.cancel()
+                    retryJob = null
+                    sleepTimer?.cancel()
+                    player.volume = 1f
+                    currentStation = null
+                    candidates = emptyList()
+                    trackTitle = null
+                    playbackQueue.reset(emptyList())
+                    player.clearMediaItems()
+                    publish(PlaybackUiState.Idle)
+                }
             }
         }
 
@@ -260,15 +299,53 @@ class PlaybackService : MediaSessionService() {
         val station = PlaybackSnapshotCodec.decodeStation(args.getString(ARG_STATION))
             ?: return SessionResult.RESULT_ERROR_BAD_VALUE
         val queue = PlaybackSnapshotCodec.decodeStations(args.getString(ARG_QUEUE))
-        startStation(station, queue, resetQueue = true)
+        if (!startStation(station, queue, resetQueue = true)) {
+            return SessionResult.RESULT_ERROR_BAD_VALUE
+        }
         return SessionResult.RESULT_SUCCESS
     }
 
-    private fun startStation(station: Station, queue: List<Station>, resetQueue: Boolean) {
+    private fun restorePausedFromCommand(args: Bundle): Int {
+        if (player.playbackState != Player.STATE_IDLE || currentStation != null) {
+            return SessionResult.RESULT_SUCCESS
+        }
+        val station = PlaybackSnapshotCodec.decodeStation(args.getString(ARG_STATION))
+            ?: return SessionResult.RESULT_ERROR_BAD_VALUE
+        if (httpCandidates(station).isEmpty()) {
+            Log.w(TAG, "rejected paused restore for ${station.name}: no http(s) stream")
+            return SessionResult.RESULT_ERROR_BAD_VALUE
+        }
+
+        retryJob?.cancel()
+        retryJob = null
+        player.pause()
+        currentStation = station
+        candidates = emptyList()
+        candidateIndex = 0
+        trackTitle = null
+        fallbackActive = false
+        retryAttempt = 0
+        playbackQueue.reset(listOf(station))
+        Log.i(TAG, "restored ${station.name} as paused")
+        publish(PlaybackUiState.Paused(station, null))
+        return SessionResult.RESULT_SUCCESS
+    }
+
+    private fun startStation(
+        station: Station,
+        queue: List<Station>,
+        resetQueue: Boolean,
+    ): Boolean {
+        val streamCandidates = httpCandidates(station)
+        if (streamCandidates.isEmpty()) {
+            Log.w(TAG, "rejected ${station.name}: no http(s) stream candidate")
+            return false
+        }
+
         retryJob?.cancel()
         retryJob = null
         currentStation = station
-        candidates = StreamResolver.candidates(station)
+        candidates = streamCandidates
         candidateIndex = 0
         fallback.reset(candidates.size)
         fallbackActive = false
@@ -277,22 +354,18 @@ class PlaybackService : MediaSessionService() {
 
         if (resetQueue) {
             playbackQueue.reset(
-                listOf(station) + queue.filter { it.id != station.id },
+                listOf(station) + queue.filter {
+                    it.id != station.id && httpCandidates(it).isNotEmpty()
+                },
             )
         }
 
         library.recordPlayed(station)
-        settings.update { it.copy(lastStationId = station.id) }
-
-        if (candidates.isEmpty()) {
-            Log.w(TAG, "no stream candidates for ${station.name}")
-            fail(station)
-            return
-        }
 
         Log.i(TAG, "tuning ${station.name} (${candidates[candidateIndex].url})")
         publish(PlaybackUiState.Tuning(station))
         startCandidate()
+        return true
     }
 
     private fun startCandidate() {
@@ -334,7 +407,13 @@ class PlaybackService : MediaSessionService() {
                 retryJob?.cancel()
                 retryJob = serviceScope.launch {
                     delay(action.delayMs)
-                    if (currentStation?.id == station.id) startCandidate()
+                    if (currentStation?.id != station.id) return@launch
+                    if (!player.playWhenReady) {
+                        Log.i(TAG, "retry held because playback is paused")
+                        publish(PlaybackUiState.Paused(station, trackTitle))
+                    } else {
+                        startCandidate()
+                    }
                 }
             }
             FallbackAction.NextCandidate -> {
@@ -354,6 +433,7 @@ class PlaybackService : MediaSessionService() {
         retryAttempt = 0
         candidateIndex = 0
         fallback.reset(candidates.size)
+        persistLastStation(station)
         val current = uiState
         if (current is PlaybackUiState.Playing &&
             current.station.id == station.id &&
@@ -362,6 +442,11 @@ class PlaybackService : MediaSessionService() {
             return
         }
         publish(PlaybackUiState.Playing(station, trackTitle))
+    }
+
+    private fun persistLastStation(station: Station) {
+        if (settings.settings.value.lastStationId == station.id) return
+        settings.update { it.copy(lastStationId = station.id) }
     }
 
     private fun fail(station: Station) {
@@ -382,7 +467,9 @@ class PlaybackService : MediaSessionService() {
             stopPlayback()
             return
         }
-        startStation(next, queue = emptyList(), resetQueue = false)
+        if (!startStation(next, queue = emptyList(), resetQueue = false)) {
+            stopPlayback()
+        }
     }
 
     private fun stopPlayback() {
@@ -440,6 +527,22 @@ class PlaybackService : MediaSessionService() {
         return null
     }
 
+    private fun httpCandidates(station: Station): List<StreamCandidate> =
+        StreamResolver.candidates(station).filter { candidate ->
+            candidate.url.startsWith("http://", ignoreCase = true) ||
+                candidate.url.startsWith("https://", ignoreCase = true)
+        }
+
+    /**
+     * Media3 1.5.1's [MediaSession.ControllerInfo.isTrusted] only covers system
+     * and notification-listener controllers; the app's own MediaController is
+     * not "trusted" by that flag. Same-package/same-UID is therefore admitted
+     * explicitly, while other apps still get system commands only.
+     */
+    private fun isTrustedController(controller: MediaSession.ControllerInfo): Boolean =
+        controller.isTrusted ||
+            (controller.packageName == packageName && controller.uid == Process.myUid())
+
     private fun PlaybackUiState.describe(): String = when (this) {
         PlaybackUiState.Idle -> "Idle"
         is PlaybackUiState.Tuning -> "Tuning(${station.name})"
@@ -460,6 +563,7 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_SLEEP = "app.mutadio.playback.SLEEP"
         const val ACTION_CANCEL_SLEEP = "app.mutadio.playback.CANCEL_SLEEP"
         const val ACTION_REQUEST_STATE = "app.mutadio.playback.REQUEST_STATE"
+        const val ACTION_RESTORE_PAUSED = "app.mutadio.playback.RESTORE_PAUSED"
         const val ACTION_STATE = "app.mutadio.playback.STATE"
 
         const val ARG_STATION = "station"

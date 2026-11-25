@@ -9,6 +9,7 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Metadata
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.extractor.metadata.icy.IcyInfo
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
@@ -34,13 +35,18 @@ import kotlinx.coroutines.launch
  * built asynchronously; commands are forwarded as JSON-encoded custom commands
  * and the service mirrors its full [PlaybackUiState] back the same way, so
  * retry and failure states survive the UI being backgrounded.
+ *
+ * The service is the single owner of playback and the paused presentation. The
+ * repository only restores Settings.lastStationId by asking the idle service to
+ * present it paused (RESTORE_PAUSED), and never filters service snapshots.
  */
+@androidx.annotation.OptIn(UnstableApi::class)
 class PlaybackRepository(
     private val context: Context,
     private val scope: CoroutineScope,
     private val directory: Directory,
     private val settings: SettingsRepository,
-    private val library: LibraryRepository,
+    @Suppress("UNUSED_PARAMETER") library: LibraryRepository,
 ) {
 
     private val mutableState = MutableStateFlow<PlaybackUiState>(PlaybackUiState.Idle)
@@ -54,6 +60,10 @@ class PlaybackRepository(
 
     private var controller: MediaController? = null
     private var connecting = false
+    private var awaitingFirstSnapshot = false
+    private var userTuned = false
+    private var restoreJob: Job? = null
+    private var releasedController: MediaController? = null
     private var pendingTune: Pair<Station, List<Station>>? = null
     private var sleepJob: Job? = null
 
@@ -66,7 +76,7 @@ class PlaybackRepository(
             if (command.customAction == PlaybackService.ACTION_STATE) {
                 args.getString(PlaybackService.KEY_STATE)
                     ?.let(PlaybackSnapshotCodec::decode)
-                    ?.let(::applySnapshot)
+                    ?.let(::handleSnapshot)
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
@@ -74,9 +84,16 @@ class PlaybackRepository(
         override fun onDisconnected(controller: MediaController) {
             if (this@PlaybackRepository.controller === controller) {
                 this@PlaybackRepository.controller = null
-                if (mutableState.value !is PlaybackUiState.Idle) {
-                    mutableState.value = PlaybackUiState.Idle
-                }
+            }
+            awaitingFirstSnapshot = false
+            restoreJob?.cancel()
+            restoreJob = null
+            if (releasedController !== controller) {
+                releasedController = controller
+                controller.release()
+            }
+            if (mutableState.value !is PlaybackUiState.Idle) {
+                mutableState.value = PlaybackUiState.Idle
             }
         }
     }
@@ -120,24 +137,32 @@ class PlaybackRepository(
                 } catch (_: Exception) {
                     null
                 }
-                if (connected != null) {
-                    controller = connected
-                    connected.addListener(playerListener)
-                    pendingTune?.let { (station, queue) ->
-                        pendingTune = null
-                        sendTune(station, queue)
+                if (connected == null) return@addListener
+                if (!connected.isConnected) {
+                    if (releasedController !== connected) {
+                        releasedController = connected
+                        connected.release()
                     }
-                    send(PlaybackService.ACTION_REQUEST_STATE)
-                    resolveLastStation()
+                    return@addListener
                 }
+                controller = connected
+                connected.addListener(playerListener)
+                awaitingFirstSnapshot = true
+                pendingTune?.let { (station, queue) ->
+                    pendingTune = null
+                    sendTune(station, queue)
+                }
+                send(PlaybackService.ACTION_REQUEST_STATE)
             },
             ContextCompat.getMainExecutor(context),
         )
     }
 
     fun tune(station: Station, queue: List<Station> = emptyList()) {
+        userTuned = true
+        restoreJob?.cancel()
+        restoreJob = null
         mutableState.value = PlaybackUiState.Tuning(station)
-        library.recordPlayed(station)
         if (controller == null) {
             pendingTune = station to queue
             connect()
@@ -153,9 +178,15 @@ class PlaybackRepository(
             if (current is PlaybackUiState.Paused) tune(current.station)
             return
         }
-        if (current is PlaybackUiState.Paused && connected.playbackState == Player.STATE_IDLE) {
-            tune(current.station)
-        } else if (connected.isPlaying || connected.playWhenReady) {
+        if (current is PlaybackUiState.Paused) {
+            if (connected.mediaItemCount == 0) {
+                tune(current.station)
+            } else {
+                connected.play()
+            }
+            return
+        }
+        if (connected.isPlaying || connected.playWhenReady) {
             connected.pause()
         } else {
             connected.play()
@@ -167,6 +198,9 @@ class PlaybackRepository(
     }
 
     fun stop() {
+        userTuned = true
+        restoreJob?.cancel()
+        restoreJob = null
         send(PlaybackService.ACTION_STOP)
         sleepJob?.cancel()
         sleepJob = null
@@ -217,32 +251,36 @@ class PlaybackRepository(
         controller?.sendCustomCommand(SessionCommand(action, Bundle.EMPTY), args)
     }
 
-    private fun applySnapshot(next: PlaybackUiState) {
-        val current = mutableState.value
-        if (next is PlaybackUiState.Idle &&
-            current is PlaybackUiState.Paused &&
-            controller?.playbackState == Player.STATE_IDLE
-        ) {
-            return
+    private fun handleSnapshot(snapshot: PlaybackUiState) {
+        mutableState.value = PlaybackStateReducer.apply(mutableState.value, snapshot)
+        if (!awaitingFirstSnapshot) return
+        awaitingFirstSnapshot = false
+        if (snapshot is PlaybackUiState.Idle && !userTuned) {
+            restoreLastStation()
         }
-        mutableState.value = preserveTrackTitle(next, current)
     }
 
-    private fun preserveTrackTitle(
-        next: PlaybackUiState,
-        current: PlaybackUiState,
-    ): PlaybackUiState = when {
-        next is PlaybackUiState.Playing &&
-            next.trackTitle == null &&
-            current is PlaybackUiState.Playing &&
-            current.station.id == next.station.id -> next.copy(trackTitle = current.trackTitle)
-
-        next is PlaybackUiState.Paused &&
-            next.trackTitle == null &&
-            current is PlaybackUiState.Paused &&
-            current.station.id == next.station.id -> next.copy(trackTitle = current.trackTitle)
-
-        else -> next
+    private fun restoreLastStation() {
+        if (userTuned || restoreJob != null) return
+        restoreJob = scope.launch {
+            val id = settings.settings.value.lastStationId ?: return@launch
+            val station = try {
+                directory.station(id).data
+            } catch (_: Exception) {
+                null
+            } ?: return@launch
+            if (userTuned) return@launch
+            send(
+                PlaybackService.ACTION_RESTORE_PAUSED,
+                Bundle().apply {
+                    putString(
+                        PlaybackService.ARG_STATION,
+                        PlaybackSnapshotCodec.encodeStation(station),
+                    )
+                },
+            )
+            Log.i(TAG, "asked service to restore ${station.name} as paused")
+        }
     }
 
     private fun updateTrackTitle(title: String) {
@@ -280,25 +318,6 @@ class PlaybackRepository(
             }
             mutableSleepActive.value = false
             sleepJob = null
-        }
-    }
-
-    private fun resolveLastStation() {
-        scope.launch {
-            if (mutableState.value !is PlaybackUiState.Idle) return@launch
-            if (controller?.playbackState != Player.STATE_IDLE) return@launch
-            val id = settings.settings.value.lastStationId ?: return@launch
-            val station = try {
-                directory.station(id).data
-            } catch (_: Exception) {
-                null
-            } ?: return@launch
-            if (mutableState.value is PlaybackUiState.Idle &&
-                controller?.playbackState == Player.STATE_IDLE
-            ) {
-                mutableState.value = PlaybackUiState.Paused(station, trackTitle = null)
-                Log.i(TAG, "restored ${station.name} as paused")
-            }
         }
     }
 
