@@ -4,6 +4,7 @@ import app.mutadio.core.data.DirectoryCache
 import app.mutadio.core.model.Discovery
 import app.mutadio.core.model.StationFilters
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -220,7 +221,8 @@ class RadioBrowserClientTest {
             [
               $STATION_SECURE,
               $STATION_SSL_ERROR,
-              $STATION_PLAIN
+              $STATION_PLAIN,
+              $STATION_FTP
             ]
         """.trimIndent()
 
@@ -235,6 +237,78 @@ class RadioBrowserClientTest {
         assertThat(anyScheme.data.map { it.id })
             .containsExactly("secure", "ssl-error", "plain")
             .inOrder()
+    }
+
+    @Test
+    fun `non-http stations are dropped even when httpsOnly is off`() = runTest {
+        mirrorA.enqueueJson(
+            """
+            [
+              $STATION_PLAIN,
+              $STATION_FTP
+            ]
+            """.trimIndent(),
+        )
+
+        val result = client.search("", StationFilters(httpsOnly = false))
+
+        assertThat(result.data.map { it.id }).containsExactly("plain")
+    }
+
+    @Test
+    fun `directory requests bypass the OkHttp cache`() = runTest {
+        val cacheDir = temporaryFolder.newFolder("force-network-http-cache")
+        val cachedHttp = HttpFactory.create(cacheDir)
+        val solo = RadioBrowserClient(
+            cache = DirectoryCache(temporaryFolder.newFolder("force-network-directory-cache")),
+            mirrors = listOf(mirrorA.url("/").toString()),
+            httpClient = cachedHttp,
+            sleeper = {},
+        )
+        try {
+            mirrorA.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setHeader("Cache-Control", "public, max-age=300")
+                    .setBody("[${stationJson("first", 1.0, 2.0)}]"),
+            )
+            mirrorA.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setHeader("Cache-Control", "public, max-age=300")
+                    .setBody("[${stationJson("second", 1.0, 2.0)}]"),
+            )
+
+            val first = solo.search("same-query", StationFilters())
+            val second = solo.search("same-query", StationFilters())
+
+            assertThat(first.data.map { it.id }).containsExactly("first")
+            assertThat(second.data.map { it.id }).containsExactly("second")
+            assertThat(mirrorA.requestCount).isEqualTo(2)
+        } finally {
+            cachedHttp.dispatcher.executorService.shutdown()
+            cachedHttp.connectionPool.evictAll()
+        }
+    }
+
+    @Test
+    fun `cancellation during a throttled request is not wrapped as a parse error`() = runTest {
+        val cancelling = RadioBrowserClient(
+            cache = DirectoryCache(temporaryFolder.newFolder("cancel-directory-cache")),
+            mirrors = listOf(mirrorA.url("/").toString()),
+            httpClient = httpClient,
+            sleeper = { throw CancellationException("stop") },
+        )
+        mirrorA.enqueueJson(fixtureBody())
+        cancelling.search("first", StationFilters())
+
+        val error = runCatching {
+            cancelling.search("second", StationFilters())
+        }.exceptionOrNull()
+
+        assertThat(error).isInstanceOf(CancellationException::class.java)
     }
 
     @Test
@@ -411,6 +485,13 @@ class RadioBrowserClientTest {
 
         val STATION_PLAIN = """
             {"stationuuid":"plain","name":"Plain Radio","url":"http://plain.example/live",
+             "url_resolved":null,"homepage":null,"favicon":null,"tags":"","country":"",
+             "countrycode":"","language":"","votes":1,"codec":"MP3","bitrate":128,"hls":0,
+             "lastcheckok":1,"clicktrend":0,"ssl_error":0,"geo_lat":null,"geo_long":null}
+        """.trimIndent()
+
+        val STATION_FTP = """
+            {"stationuuid":"ftp","name":"FTP Radio","url":"ftp://ftp.example/live",
              "url_resolved":null,"homepage":null,"favicon":null,"tags":"","country":"",
              "countrycode":"","language":"","votes":1,"codec":"MP3","bitrate":128,"hls":0,
              "lastcheckok":1,"clicktrend":0,"ssl_error":0,"geo_lat":null,"geo_long":null}

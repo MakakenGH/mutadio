@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Process
+import android.os.SystemClock
 import android.util.Log
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -61,6 +62,7 @@ class PlaybackService : MediaSessionService() {
 
     private val playbackQueue = PlaybackQueue()
     private val fallback = FallbackController()
+    private val recovery = FallbackRecoveryPolicy()
 
     private var currentStation: Station? = null
     private var candidates: List<StreamCandidate> = emptyList()
@@ -69,6 +71,7 @@ class PlaybackService : MediaSessionService() {
     private var retryAttempt = 0
     private var fallbackActive = false
     private var retryJob: Job? = null
+    private var recoveryJob: Job? = null
     private var sleepTimer: SleepTimer? = null
     private var uiState: PlaybackUiState = PlaybackUiState.Idle
 
@@ -114,7 +117,11 @@ class PlaybackService : MediaSessionService() {
         val sessionActivity = PendingIntent.getActivity(
             this,
             0,
-            Intent(this, MainActivity::class.java),
+            Intent(this, MainActivity::class.java).apply {
+                // The notification must reveal the existing task instead of
+                // stacking a second MainActivity on its Explore start route.
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         session = MediaSession.Builder(this, player)
@@ -141,6 +148,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         retryJob?.cancel()
+        recoveryJob?.cancel()
         sleepTimer?.cancel()
         serviceScope.cancel()
         session?.release()
@@ -155,19 +163,25 @@ class PlaybackService : MediaSessionService() {
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
         ): MediaSession.ConnectionResult {
-            if (!isTrustedController(controller)) {
-                return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
-                    .setAvailableSessionCommands(
-                        MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS,
-                    )
+            val privileged = isPrivilegedController(controller)
+            val sessionCommands = if (privileged) {
+                MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                    .buildUpon()
+                    .apply { customCommands.forEach(::add) }
                     .build()
+            } else {
+                MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
             }
-            val available = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
-                .buildUpon()
-                .apply { customCommands.forEach(::add) }
-                .build()
+            // Untrusted apps must not get the standard setMediaItem/prepare/play
+            // path either; that would bypass the custom-command check above.
+            val playerCommands = if (privileged) {
+                Player.Commands.Builder().addAllCommands().build()
+            } else {
+                Player.Commands.Builder().build()
+            }
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
-                .setAvailableSessionCommands(available)
+                .setAvailableSessionCommands(sessionCommands)
+                .setAvailablePlayerCommands(playerCommands)
                 .build()
         }
 
@@ -177,7 +191,7 @@ class PlaybackService : MediaSessionService() {
             customCommand: SessionCommand,
             args: Bundle,
         ): ListenableFuture<SessionResult> {
-            if (!isTrustedController(controller)) {
+            if (!isPrivilegedController(controller)) {
                 return Futures.immediateFuture(
                     SessionResult(SessionError.ERROR_NOT_SUPPORTED),
                 )
@@ -228,12 +242,10 @@ class PlaybackService : MediaSessionService() {
                     publish(PlaybackUiState.Buffering(station))
                 }
                 Player.STATE_READY -> {
-                    if (fallbackActive) {
-                        fallbackActive = false
-                        retryAttempt = 0
-                        candidateIndex = 0
-                        fallback.reset(candidates.size)
-                    }
+                    // READY is only a blip for a flapping stream: never reset
+                    // the retry budget or candidate index here. Sustained
+                    // playback does that in scheduleRecoveryRefresh().
+                    fallbackActive = false
                     persistLastStation(station)
                     if (player.isPlaying) {
                         publishPlaying(station)
@@ -270,9 +282,15 @@ class PlaybackService : MediaSessionService() {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             val station = currentStation ?: return
             if (isPlaying) {
+                if (recovery.onPlayingChanged(true, SystemClock.elapsedRealtime())) {
+                    scheduleRecoveryRefresh()
+                }
                 publishPlaying(station)
                 return
             }
+            recovery.onPlayingChanged(false, SystemClock.elapsedRealtime())
+            recoveryJob?.cancel()
+            recoveryJob = null
             if (fallbackActive || uiState is PlaybackUiState.Failed || uiState is PlaybackUiState.Idle) {
                 return
             }
@@ -328,6 +346,7 @@ class PlaybackService : MediaSessionService() {
         trackTitle = null
         fallbackActive = false
         retryAttempt = 0
+        recovery.reset()
         playbackQueue.reset(listOf(station))
         Log.i(TAG, "restored ${station.name} as paused")
         publish(PlaybackUiState.Paused(station, null))
@@ -342,6 +361,7 @@ class PlaybackService : MediaSessionService() {
         val streamCandidates = httpCandidates(station)
         if (streamCandidates.isEmpty()) {
             Log.w(TAG, "rejected ${station.name}: no http(s) stream candidate")
+            rejectStation(station)
             return false
         }
 
@@ -351,6 +371,7 @@ class PlaybackService : MediaSessionService() {
         candidates = streamCandidates
         candidateIndex = 0
         fallback.reset(candidates.size)
+        recovery.reset()
         fallbackActive = false
         retryAttempt = 0
         trackTitle = null
@@ -363,7 +384,9 @@ class PlaybackService : MediaSessionService() {
             )
         }
 
-        library.recordPlayed(station)
+        if (!isEphemeral(station)) {
+            library.recordPlayed(station)
+        }
 
         Log.i(TAG, "tuning ${station.name} (${candidates[candidateIndex].url})")
         publish(PlaybackUiState.Tuning(station))
@@ -400,6 +423,9 @@ class PlaybackService : MediaSessionService() {
     private fun handlePlayerError(error: PlaybackException) {
         val station = currentStation ?: return
         Log.w(TAG, "playback error for ${station.name}: ${error.errorCodeName}")
+        recoveryJob?.cancel()
+        recoveryJob = null
+        recovery.onPlayingChanged(false, SystemClock.elapsedRealtime())
         fallbackActive = true
 
         when (val action = fallback.onError()) {
@@ -432,10 +458,9 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun publishPlaying(station: Station) {
+        // A brief READY/playing blip must not restore the whole retry budget;
+        // only scheduleRecoveryRefresh() may do that after sustained playback.
         fallbackActive = false
-        retryAttempt = 0
-        candidateIndex = 0
-        fallback.reset(candidates.size)
         persistLastStation(station)
         val current = uiState
         if (current is PlaybackUiState.Playing &&
@@ -447,14 +472,71 @@ class PlaybackService : MediaSessionService() {
         publish(PlaybackUiState.Playing(station, trackTitle))
     }
 
+    /**
+     * One continuous playing span earns one refresh of the *current* stream
+     * candidate's retry budget. The candidate index and the rest of the queue
+     * stay put, so a later error retries the URL that actually worked instead
+     * of falling back to the known-dead primary.
+     */
+    private fun scheduleRecoveryRefresh() {
+        recoveryJob?.cancel()
+        recoveryJob = serviceScope.launch {
+            delay(recovery.thresholdMs)
+            if (!player.isPlaying) return@launch
+            if (!recovery.consumeSustainedRefresh(SystemClock.elapsedRealtime())) return@launch
+            val station = currentStation ?: return@launch
+            if (candidates.isEmpty()) return@launch
+            fallback.reset((candidates.size - candidateIndex).coerceAtLeast(1))
+            retryAttempt = 0
+            Log.i(
+                TAG,
+                "sustained playback; refreshed retry budget for " +
+                    "${station.name} candidate ${candidateIndex + 1}",
+            )
+        }
+    }
+
     private fun persistLastStation(station: Station) {
+        if (isEphemeral(station)) return
         if (settings.settings.value.lastStationId == station.id) return
         settings.update { it.copy(lastStationId = station.id) }
     }
 
+    /**
+     * A rejected tune must not leave the previous station's audio running
+     * under a Failed screen. Clear the player, media item and queue before
+     * publishing the truthful terminal state.
+     */
+    private fun rejectStation(station: Station) {
+        retryJob?.cancel()
+        retryJob = null
+        recoveryJob?.cancel()
+        recoveryJob = null
+        sleepTimer?.cancel()
+        player.volume = 1f
+        currentStation = station
+        candidates = emptyList()
+        candidateIndex = 0
+        trackTitle = null
+        fallbackActive = false
+        retryAttempt = 0
+        recovery.reset()
+        playbackQueue.reset(emptyList())
+        publish(PlaybackUiState.Failed(station, null))
+        player.pause()
+        player.stop()
+        player.clearMediaItems()
+    }
+
+    private fun isEphemeral(station: Station): Boolean =
+        station.id == DEBUG_TEST_STATION_ID
+
     private fun fail(station: Station) {
         retryJob?.cancel()
         retryJob = null
+        recoveryJob?.cancel()
+        recoveryJob = null
+        recovery.onPlayingChanged(false, SystemClock.elapsedRealtime())
         fallbackActive = false
         retryAttempt = 0
         val next = playbackQueue.advance()
@@ -478,12 +560,15 @@ class PlaybackService : MediaSessionService() {
     private fun stopPlayback() {
         retryJob?.cancel()
         retryJob = null
+        recoveryJob?.cancel()
+        recoveryJob = null
         sleepTimer?.cancel()
         player.volume = 1f
         currentStation = null
         candidates = emptyList()
         trackTitle = null
         fallbackActive = false
+        recovery.reset()
         player.pause()
         player.stop()
         player.clearMediaItems()
@@ -537,14 +622,24 @@ class PlaybackService : MediaSessionService() {
         }
 
     /**
-     * Media3 1.5.1's [MediaSession.ControllerInfo.isTrusted] only covers system
-     * and notification-listener controllers; the app's own MediaController is
-     * not "trusted" by that flag. Same-package/same-UID is therefore admitted
-     * explicitly, while other apps still get system commands only.
+     * Trusted/system controllers and the app's own controller get the custom
+     * commands and the full standard player command set. Every other app is
+     * restricted in both channels: no custom commands, and an empty
+     * [Player.Commands] set so it cannot call setMediaItem/prepare/play.
+     *
+     * Media3 1.5.1's [MediaSession.ControllerInfo.isTrusted] only covers
+     * system and notification-listener controllers; the app's own
+     * MediaController is not "trusted" by that flag, so same-package/same-UID
+     * is admitted explicitly.
      */
-    private fun isTrustedController(controller: MediaSession.ControllerInfo): Boolean =
-        controller.isTrusted ||
-            (controller.packageName == packageName && controller.uid == Process.myUid())
+    private fun isPrivilegedController(controller: MediaSession.ControllerInfo): Boolean =
+        ControllerTrust.isPrivileged(
+            isTrusted = controller.isTrusted,
+            packageName = controller.packageName,
+            uid = controller.uid,
+            appPackageName = packageName,
+            appUid = Process.myUid(),
+        )
 
     private fun PlaybackUiState.describe(): String = when (this) {
         PlaybackUiState.Idle -> "Idle"
@@ -568,6 +663,13 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_REQUEST_STATE = "app.mutadio.playback.REQUEST_STATE"
         const val ACTION_RESTORE_PAUSED = "app.mutadio.playback.RESTORE_PAUSED"
         const val ACTION_STATE = "app.mutadio.playback.STATE"
+
+        /**
+         * Reserved id for the debug background-check station. Its plays are
+         * ephemeral: the service never records it in the library or persists
+         * it as the last station, so scripts cannot pollute user data.
+         */
+        const val DEBUG_TEST_STATION_ID = "app.mutadio.debug-background-test"
 
         const val ARG_STATION = "station"
         const val ARG_QUEUE = "queue"

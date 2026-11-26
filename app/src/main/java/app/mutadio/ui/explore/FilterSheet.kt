@@ -1,5 +1,7 @@
 package app.mutadio.ui.explore
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -20,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -27,6 +30,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.mutadio.core.model.StationFilters
+import app.mutadio.ui.common.BitrateStopsKbps
 import app.mutadio.ui.common.TerminalAction
 import app.mutadio.ui.theme.LocalMutadioPalette
 import app.mutadio.ui.theme.MutadioType
@@ -89,26 +93,14 @@ fun FilterSheet(
         Spacer(modifier = Modifier.height(12.dp))
         FilterLabel("MINIMUM BITRATE")
         Row(modifier = Modifier.fillMaxWidth()) {
-            ChoiceChip(
-                label = "ANY",
-                selected = draft.minBitrateKbps == 0,
-                onClick = { draft = draft.copy(minBitrateKbps = 0) },
-            )
-            ChoiceChip(
-                label = "64",
-                selected = draft.minBitrateKbps == 64,
-                onClick = { draft = draft.copy(minBitrateKbps = 64) },
-            )
-            ChoiceChip(
-                label = "128",
-                selected = draft.minBitrateKbps == 128,
-                onClick = { draft = draft.copy(minBitrateKbps = 128) },
-            )
-            ChoiceChip(
-                label = "192",
-                selected = draft.minBitrateKbps == 192,
-                onClick = { draft = draft.copy(minBitrateKbps = 192) },
-            )
+            BitrateStopsKbps.forEach { kbps ->
+                ChoiceChip(
+                    label = if (kbps == 0) "ANY" else kbps.toString(),
+                    selected = draft.minBitrateKbps == kbps,
+                    onClick = { draft = draft.copy(minBitrateKbps = kbps) },
+                    modifier = Modifier.testTag("filter-bitrate-$kbps"),
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(20.dp))
@@ -176,14 +168,22 @@ private fun ChoiceChip(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val palette = LocalMutadioPalette.current
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .heightIn(min = 48.dp)
             .sizeIn(minWidth = 48.dp)
             .padding(end = 8.dp)
+            .border(
+                width = 1.dp,
+                color = if (selected) palette.accent else palette.line,
+            )
+            .background(
+                if (selected) palette.accent.copy(alpha = 0.06f) else Color.Transparent,
+            )
             .selectable(
                 selected = selected,
                 interactionSource = remember { MutableInteractionSource() },

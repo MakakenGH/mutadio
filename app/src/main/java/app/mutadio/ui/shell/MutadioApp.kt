@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.sizeIn
@@ -32,6 +33,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -133,6 +135,10 @@ private fun MutadioShell(graph: AppGraph, settings: Settings) {
     val selectedTab = tabForRoute(route)
     val fullScreen = route == Routes.MAP
 
+    // The spin collector starts once, so read the latest visible list rather
+    // than the Explore state captured when the effect launched.
+    val latestExploreState by rememberUpdatedState(exploreState)
+
     val exportLibrary: () -> Unit = remember(libraryViewModel, context) {
         {
             val intent = Intent(Intent.ACTION_SEND).apply {
@@ -150,7 +156,15 @@ private fun MutadioShell(graph: AppGraph, settings: Settings) {
 
     LaunchedEffect(exploreViewModel, tuneStation) {
         exploreViewModel.spins.collect { station ->
-            tuneStation(station, emptyList())
+            tuneStation(
+                station,
+                StationQueues.explore(
+                    query = latestExploreState.query,
+                    results = latestExploreState.results,
+                    home = latestExploreState.home,
+                    tuned = station,
+                ),
+            )
             navController.navigate(Routes.PLAYER) { launchSingleTop = true }
         }
     }
@@ -243,7 +257,7 @@ private fun MutadioShell(graph: AppGraph, settings: Settings) {
 }
 
 @Composable
-private fun WordmarkBar(tap: PcmTap, onOpenSettings: () -> Unit) {
+internal fun WordmarkBar(tap: PcmTap, onOpenSettings: () -> Unit) {
     val palette = LocalMutadioPalette.current
     val settingsInteraction = remember { MutableInteractionSource() }
     val settingsPressed by settingsInteraction.collectIsPressedAsState()
@@ -253,8 +267,9 @@ private fun WordmarkBar(tap: PcmTap, onOpenSettings: () -> Unit) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp)
-                .padding(horizontal = 16.dp),
+                .heightIn(min = 56.dp)
+                .testTag("wordmark-bar")
+                .padding(horizontal = 16.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(

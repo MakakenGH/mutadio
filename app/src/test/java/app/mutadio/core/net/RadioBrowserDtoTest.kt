@@ -66,4 +66,33 @@ class RadioBrowserDtoTest {
         assertThat(station.latitude).isEqualTo(40.4)
         assertThat(station.longitude).isEqualTo(-3.7)
     }
+
+    @Test
+    fun `names strip control and bidi characters and collapse whitespace`() {
+        val dto = StationDto(
+            stationUuid = "dirty",
+            name = "  Jazz\u0000\u202E  Radio \t Live \u200F ",
+            url = "https://stream.example/dirty",
+        )
+
+        assertThat(dto.toStation().name).isEqualTo("Jazz Radio Live")
+    }
+
+    @Test
+    fun `names are capped and an all-control name falls back`() {
+        val longName = "X".repeat(250)
+        val longDto = StationDto(
+            stationUuid = "long",
+            name = longName,
+            url = "https://stream.example/long",
+        )
+        val controlOnly = StationDto(
+            stationUuid = "controls",
+            name = "\u202A\u2066\u200E  \u0007",
+            url = "https://stream.example/controls",
+        )
+
+        assertThat(longDto.toStation().name).hasLength(200)
+        assertThat(controlOnly.toStation().name).isEqualTo(StationDto.UNNAMED_STATION)
+    }
 }

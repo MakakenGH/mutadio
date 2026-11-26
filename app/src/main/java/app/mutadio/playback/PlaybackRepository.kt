@@ -60,6 +60,8 @@ class PlaybackRepository(
 
     private var controller: MediaController? = null
     private var connecting = false
+    private var connectionTimeout: Job? = null
+    private var connectionFailureReported = false
     private var awaitingFirstSnapshot = false
     private var userTuned = false
     private var restoreJob: Job? = null
@@ -82,6 +84,9 @@ class PlaybackRepository(
         }
 
         override fun onDisconnected(controller: MediaController) {
+            connectionTimeout?.cancel()
+            connectionTimeout = null
+            connecting = false
             if (this@PlaybackRepository.controller === controller) {
                 this@PlaybackRepository.controller = null
             }
@@ -121,6 +126,7 @@ class PlaybackRepository(
     fun connect() {
         if (controller != null || connecting) return
         connecting = true
+        connectionFailureReported = false
         val token = SessionToken(
             context,
             ComponentName(context, PlaybackService::class.java),
@@ -129,20 +135,33 @@ class PlaybackRepository(
             .setApplicationLooper(Looper.getMainLooper())
             .setListener(controllerListener)
             .buildAsync()
+        connectionTimeout?.cancel()
+        connectionTimeout = scope.launch {
+            delay(CONNECT_TIMEOUT_MS)
+            if (connecting) {
+                failConnection("timed out after ${CONNECT_TIMEOUT_MS} ms")
+            }
+        }
         future.addListener(
             {
+                connectionTimeout?.cancel()
+                connectionTimeout = null
                 connecting = false
                 val connected = try {
                     future.get()
                 } catch (_: Exception) {
                     null
                 }
-                if (connected == null) return@addListener
+                if (connected == null) {
+                    failConnection("MediaController build failed")
+                    return@addListener
+                }
                 if (!connected.isConnected) {
                     if (releasedController !== connected) {
                         releasedController = connected
                         connected.release()
                     }
+                    failConnection("MediaController is not connected")
                     return@addListener
                 }
                 controller = connected
@@ -156,6 +175,26 @@ class PlaybackRepository(
             },
             ContextCompat.getMainExecutor(context),
         )
+    }
+
+    /**
+     * A connection failure or timeout must not leave a tune stuck on
+     * "TUNING…". The pending command is dropped and the local state becomes a
+     * truthful Failed (or Idle when no tune was waiting). One log per attempt.
+     */
+    private fun failConnection(reason: String) {
+        if (connectionFailureReported) return
+        connectionFailureReported = true
+        connecting = false
+        connectionTimeout?.cancel()
+        connectionTimeout = null
+        pendingTune = null
+        Log.w(TAG, "playback service connection failed: $reason")
+        val current = mutableState.value
+        mutableState.value = when (current) {
+            is PlaybackUiState.Tuning -> PlaybackUiState.Failed(current.station, null)
+            else -> PlaybackUiState.Idle
+        }
     }
 
     override fun tune(station: Station, queue: List<Station>) {
@@ -294,6 +333,8 @@ class PlaybackRepository(
             val id = settings.settings.value.lastStationId ?: return@launch
             val station = try {
                 directory.station(id).data
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (_: Exception) {
                 null
             } ?: return@launch
@@ -351,5 +392,6 @@ class PlaybackRepository(
 
     private companion object {
         const val TAG = "PlaybackRepository"
+        const val CONNECT_TIMEOUT_MS = 10_000L
     }
 }

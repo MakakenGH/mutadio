@@ -65,7 +65,7 @@ class PlayerViewModelTest {
     }
 
     @Test
-    fun `failed exposes the next station action`() = runTest {
+    fun `failed exposes the next station action only when one exists`() = runTest {
         val next = station(id = "next", name = "Next Station")
         val viewModel = createViewModel()
 
@@ -74,6 +74,27 @@ class PlayerViewModelTest {
 
         assertThat(viewModel.state.value.canTryNext).isTrue()
         assertThat(viewModel.state.value.failed?.next?.id).isEqualTo("next")
+
+        playback.state.value = PlaybackUiState.Failed(station, null)
+        advanceUntilIdle()
+
+        assertThat(viewModel.state.value.canTryNext).isFalse()
+    }
+
+    @Test
+    fun `receiver animation is off unless playing with motion allowed`() = runTest {
+        assertThat(shouldAnimateReceiver(false, PlaybackUiState.Playing(station, null)))
+            .isTrue()
+        assertThat(shouldAnimateReceiver(true, PlaybackUiState.Playing(station, null)))
+            .isFalse()
+        assertThat(shouldAnimateReceiver(false, PlaybackUiState.Paused(station, null)))
+            .isFalse()
+        assertThat(shouldAnimateReceiver(false, PlaybackUiState.Tuning(station)))
+            .isFalse()
+        assertThat(shouldAnimateReceiver(false, PlaybackUiState.Retrying(station, 1)))
+            .isFalse()
+        assertThat(shouldAnimateReceiver(false, PlaybackUiState.Failed(station, null)))
+            .isFalse()
     }
 
     @Test

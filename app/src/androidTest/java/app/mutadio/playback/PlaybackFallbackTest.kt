@@ -3,6 +3,7 @@ package app.mutadio.playback
 import android.content.ComponentName
 import android.os.Bundle
 import android.os.Looper
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
@@ -14,6 +15,7 @@ import app.mutadio.core.model.Station
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -21,6 +23,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -78,6 +81,136 @@ class PlaybackFallbackTest {
                 } finally {
                     collector.cancel()
                 }
+            }
+        } finally {
+            stopRepository()
+            library.importJson(originalLibrary)
+            settings.update { it.copy(lastStationId = originalLastStation) }
+        }
+    }
+
+    @Test
+    fun queue_advances_from_one_dead_station_to_the_visible_next_station() {
+        val first = deadStation("dead-queue-first")
+        val second = deadStation("dead-queue-second")
+        val originalLibrary = library.exportJson()
+        val originalLastStation = settings.settings.value.lastStationId
+        val seen = CopyOnWriteArrayList<PlaybackUiState>()
+
+        try {
+            runBlocking {
+                val collector = launch(Dispatchers.Unconfined) {
+                    repository.state.collect { seen += it }
+                }
+                try {
+                    instrumentation.runOnMainSync {
+                        repository.connect()
+                        repository.tune(first, listOf(first, second))
+                    }
+
+                    val firstFailed = withTimeout(20_000) {
+                        repository.state.first {
+                            it is PlaybackUiState.Failed && it.station.id == first.id
+                        }
+                    } as PlaybackUiState.Failed
+
+                    assertEquals(second.id, firstFailed.next?.id)
+
+                    instrumentation.runOnMainSync { repository.next() }
+
+                    val secondFailed = withTimeout(20_000) {
+                        repository.state.first {
+                            it is PlaybackUiState.Failed && it.station.id == second.id
+                        }
+                    } as PlaybackUiState.Failed
+
+                    assertNull(secondFailed.next)
+                    assertTrue(
+                        seen.filterIsInstance<PlaybackUiState.Tuning>()
+                            .any { it.station.id == second.id },
+                    )
+                } finally {
+                    collector.cancel()
+                }
+            }
+        } finally {
+            stopRepository()
+            library.importJson(originalLibrary)
+            settings.update { it.copy(lastStationId = originalLastStation) }
+        }
+    }
+
+    @Test
+    fun rejected_tune_clears_the_previous_media_item() {
+        val station = deadStation("rejected-tune-clears").copy(
+            url = "ftp://127.0.0.1/never.mp3",
+            resolvedUrl = null,
+        )
+        val originalLibrary = library.exportJson()
+        val originalLastStation = settings.settings.value.lastStationId
+        var controller: MediaController? = null
+
+        try {
+            runBlocking {
+                controller = buildController()
+                instrumentation.runOnMainSync { repository.stop() }
+                waitForServiceIdle(controller!!)
+
+                instrumentation.runOnMainSync {
+                    controller?.setMediaItem(
+                        MediaItem.Builder()
+                            .setMediaId("old-station")
+                            .setUri("https://127.0.0.1:1/old.mp3")
+                            .build(),
+                    )
+                }
+                waitForMediaItemCount(controller!!, expected = 1)
+
+                instrumentation.runOnMainSync {
+                    repository.connect()
+                    repository.tune(station)
+                }
+
+                val failed = withTimeout(10_000) {
+                    repository.state.first { it is PlaybackUiState.Failed }
+                } as PlaybackUiState.Failed
+
+                assertEquals(station.id, failed.station.id)
+                assertNull(failed.next)
+                waitForMediaItemCount(controller!!, expected = 0)
+            }
+        } finally {
+            instrumentation.runOnMainSync {
+                controller?.release()
+                repository.stop()
+            }
+            library.importJson(originalLibrary)
+            settings.update { it.copy(lastStationId = originalLastStation) }
+        }
+    }
+
+    @Test
+    fun debug_background_station_is_not_recorded_in_the_library() {
+        val station = deadStation(PlaybackService.DEBUG_TEST_STATION_ID)
+        val originalLibrary = library.exportJson()
+        val originalLastStation = settings.settings.value.lastStationId
+
+        try {
+            runBlocking {
+                instrumentation.runOnMainSync {
+                    repository.connect()
+                    repository.tune(station)
+                }
+
+                withTimeout(20_000) {
+                    repository.state.first {
+                        it is PlaybackUiState.Retrying || it is PlaybackUiState.Failed
+                    }
+                }
+
+                assertFalse(
+                    library.library.value.recents.any { it.station.id == station.id },
+                )
             }
         } finally {
             stopRepository()
@@ -200,6 +333,19 @@ class PlaybackFallbackTest {
                     )
                 }
                 if (idle.get()) return@withTimeout
+                delay(50)
+            }
+        }
+    }
+
+    private suspend fun waitForMediaItemCount(controller: MediaController, expected: Int) {
+        withTimeout(5_000) {
+            while (true) {
+                val count = AtomicInteger(-1)
+                instrumentation.runOnMainSync {
+                    count.set(controller.mediaItemCount)
+                }
+                if (count.get() == expected) return@withTimeout
                 delay(50)
             }
         }

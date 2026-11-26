@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -32,6 +32,7 @@ import app.mutadio.core.geo.WorldDots
 import app.mutadio.core.model.Station
 import app.mutadio.ui.common.OfflineBadge
 import app.mutadio.ui.common.terminalClickable
+import app.mutadio.ui.shell.StationQueues
 import app.mutadio.ui.theme.LocalMutadioPalette
 import app.mutadio.ui.theme.MutadioType
 import java.util.Locale
@@ -103,7 +104,16 @@ fun MapScreen(
             StationSheet(
                 cluster = cluster,
                 onDismiss = onClearSelection,
-                onOpenStation = { station -> onOpenStation(station, cluster.stations) },
+                onOpenStation = { station ->
+                    onOpenStation(
+                        station,
+                        StationQueues.map(
+                            stations = cluster.stations,
+                            centerLat = cluster.centerLat,
+                            centerLon = cluster.centerLon,
+                        ),
+                    )
+                },
             )
         }
     }
@@ -140,8 +150,9 @@ private fun MapTopBar(
                         WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
                     ),
                 )
-                .height(56.dp)
-                .padding(horizontal = 16.dp),
+                .heightIn(min = 56.dp)
+                .testTag("map-top-bar")
+                .padding(horizontal = 16.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {

@@ -98,10 +98,10 @@ class NowPlayingScreenTest {
     }
 
     @Test
-    fun failed_state_shows_signal_lost_and_try_next_station() {
+    fun failed_state_shows_signal_lost_and_try_next_station_when_a_next_exists() {
         var primaryActions = 0
         setScreen(
-            state = PlaybackUiState.Failed(station, null),
+            state = PlaybackUiState.Failed(station, station.copy(id = "next", name = "Next")),
             onTogglePlay = { primaryActions++ },
         )
 
@@ -118,6 +118,25 @@ class NowPlayingScreenTest {
             )
         rule.onNodeWithContentDescription("Try next station").assertIsDisplayed()
         rule.onNodeWithText("TRY NEXT STATION").assertIsDisplayed().performClick()
+
+        rule.runOnIdle {
+            assertEquals(1, primaryActions)
+        }
+    }
+
+    @Test
+    fun failed_state_without_a_next_offers_a_truthful_stop_instead() {
+        var primaryActions = 0
+        setScreen(
+            state = PlaybackUiState.Failed(station, null),
+            onTogglePlay = { primaryActions++ },
+        )
+
+        rule.onNodeWithText("SIGNAL LOST").assertIsDisplayed()
+        rule.onNodeWithText("TRY NEXT STATION").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Try next station").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Stop playback").assertIsDisplayed()
+        rule.onNodeWithText("STOP").assertIsDisplayed().performClick()
 
         rule.runOnIdle {
             assertEquals(1, primaryActions)

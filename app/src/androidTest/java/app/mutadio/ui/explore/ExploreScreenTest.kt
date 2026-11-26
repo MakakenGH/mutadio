@@ -139,6 +139,28 @@ class ExploreScreenTest {
     }
 
     @Test
+    fun filter_sheet_uses_the_shared_bitrate_stops_and_marks_the_selection() {
+        var applied: StationFilters? = null
+
+        setExplore(
+            initial = fixtureState().copy(filters = StationFilters()),
+            onApplyFilters = { applied = it },
+        )
+
+        rule.onNodeWithTag("open-filters").performClick()
+        rule.onNodeWithTag("filter-bitrate-0").assertIsSelected()
+        rule.onNodeWithTag("filter-bitrate-96").assertIsDisplayed()
+        rule.onNodeWithText("64").assertDoesNotExist()
+
+        rule.onNodeWithTag("filter-bitrate-96").performClick().assertIsSelected()
+        rule.onNodeWithTag("filter-apply").performClick()
+
+        rule.runOnIdle {
+            assertEquals(96, applied?.minBitrateKbps)
+        }
+    }
+
+    @Test
     fun country_picker_applies_through_the_filters_callback() {
         var applied: StationFilters? = null
 

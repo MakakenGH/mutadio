@@ -32,8 +32,8 @@ data class PlayerUiState(
 
     val failed: PlaybackUiState.Failed? get() = playback as? PlaybackUiState.Failed
 
-    /** The failed state's primary action is "try next station". */
-    val canTryNext: Boolean get() = failed != null
+    /** The failed state offers a next station only when the queue has one. */
+    val canTryNext: Boolean get() = failed?.next != null
 }
 
 /**
@@ -121,3 +121,12 @@ internal fun PlaybackUiState.presentedTrackTitle(): String? = when (this) {
 
 internal fun PlaybackUiState.trackLine(): String? =
     presentedTrackTitle()?.let { "▸ $it" }
+
+/**
+ * The receiver is an honest signal display: it only animates while audio is
+ * actually playing and the user has not asked for reduced motion.
+ */
+internal fun shouldAnimateReceiver(
+    reduceMotion: Boolean,
+    playback: PlaybackUiState,
+): Boolean = !reduceMotion && playback is PlaybackUiState.Playing

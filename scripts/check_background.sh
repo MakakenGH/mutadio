@@ -3,7 +3,10 @@
 #
 # The debug build accepts two launch extras (see MainActivity): a station name
 # and an HTTP(S) stream URL. They are read only when BuildConfig.DEBUG is true,
-# so release builds never expose this hook.
+# so release builds never expose this hook. The station uses the reserved id
+# app.mutadio.debug-background-test, which PlaybackService treats as ephemeral:
+# it is never recorded in the library or persisted as the last station, so this
+# check leaves Explore, Library and Settings untouched.
 #
 # Preconditions are asserted, not assumed: the script waits for
 # mWakefulness=Asleep before the 60 s screen-off check and for

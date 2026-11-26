@@ -6,6 +6,7 @@ import app.mutadio.core.explore.DiscoveryQuery
 import app.mutadio.core.model.Discovery
 import app.mutadio.core.model.Station
 import app.mutadio.core.model.StationFilters
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -13,6 +14,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
+import okhttp3.CacheControl
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -206,6 +208,8 @@ class RadioBrowserClient(
                 request()
             } catch (e: DirectoryException) {
                 throw e
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 throw DirectoryException.Parse(e)
             }
@@ -213,11 +217,15 @@ class RadioBrowserClient(
                 withContext(ioDispatcher) { decode(body) }
             } catch (e: DirectoryException) {
                 throw e
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 throw DirectoryException.Parse(e)
             }
             try {
                 withContext(ioDispatcher) { cache.write(key, body) }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 // A cache write failure must not hide a successful directory read.
             }
@@ -228,10 +236,16 @@ class RadioBrowserClient(
                     key = key,
                     maxAgeMs = ttlMs * STALE_REUSE_MULTIPLIER,
                 ) ?: return@withContext null
-                runCatching { decode(cachedBody) }
+                try {
+                    decode(cachedBody)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
             }
-            if (cached != null && cached.isSuccess) {
-                return DirectoryResult(cached.getOrThrow(), fromCache = true)
+            if (cached != null) {
+                return DirectoryResult(cached, fromCache = true)
             }
             throw e
         }
@@ -251,6 +265,10 @@ class RadioBrowserClient(
             val request = Request.Builder()
                 .url(urlFor(base))
                 .header("User-Agent", USER_AGENT)
+                // The client's own TTL cache is the only outage fallback.
+                // Letting OkHttp serve a stale cached body would hide the
+                // offline badge and present old data as live.
+                .cacheControl(CacheControl.FORCE_NETWORK)
                 .build()
 
             when (val outcome = withContext(ioDispatcher) { execute(request) }) {
@@ -305,9 +323,17 @@ class RadioBrowserClient(
         val seen = HashSet<String>()
         return dtos.asSequence()
             .filter { dto ->
-                val playUrl = dto.resolvedUrl?.trim()?.takeIf { it.isNotEmpty() } ?: dto.url
-                (!filters.httpsOnly ||
-                    (playUrl.startsWith("https://", ignoreCase = true) && dto.sslError == 0)) &&
+                val playUrl = (dto.resolvedUrl?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: dto.url.trim())
+                // A station is only tunable through an HTTP(S) stream. This is
+                // independent of httpsOnly: ftp:// and junk URLs must never
+                // reach the queue and leave old audio under a Failed screen.
+                val httpScheme = playUrl.startsWith("http://", ignoreCase = true) ||
+                    playUrl.startsWith("https://", ignoreCase = true)
+                httpScheme &&
+                    (!filters.httpsOnly ||
+                        (playUrl.startsWith("https://", ignoreCase = true) &&
+                            dto.sslError == 0)) &&
                     (filters.includeHls || dto.hls == 0) &&
                     dto.bitrate >= filters.minBitrateKbps
             }

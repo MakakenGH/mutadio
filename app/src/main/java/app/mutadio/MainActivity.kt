@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.core.view.WindowCompat
 import app.mutadio.core.model.Station
+import app.mutadio.playback.PlaybackService
 import app.mutadio.ui.shell.MutadioApp
 
 class MainActivity : ComponentActivity() {
@@ -38,7 +39,7 @@ class MainActivity : ComponentActivity() {
             ?: "MUTADIO TEST SIGNAL"
         graph.playbackRepository.tune(
             Station(
-                id = "debug-background-test",
+                id = PlaybackService.DEBUG_TEST_STATION_ID,
                 name = name,
                 url = url,
                 resolvedUrl = null,

@@ -16,7 +16,11 @@ import app.mutadio.viz.VisualizerSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import okhttp3.Call
+import okhttp3.EventListener
+import okhttp3.Response
 import java.io.File
+import java.io.IOException
 
 /**
  * Manual dependency graph for the single-module app. Cache data lives under
@@ -31,9 +35,40 @@ class AppGraph(context: Context) {
 
     val libraryRepository = LibraryRepository(File(appContext.filesDir, "library.json"))
 
+    /**
+     * Debug-only network trace for the DoD: host and path, never headers or
+     * bodies. Release builds use OkHttp's no-op listener.
+     */
+    private val httpEventListener: EventListener = if (BuildConfig.DEBUG) {
+        object : EventListener() {
+            override fun callStart(call: Call) {
+                val url = call.request().url
+                Log.d(TAG, "HTTP ${call.request().method} ${url.host}${url.encodedPath}")
+            }
+
+            override fun responseHeadersEnd(call: Call, response: Response) {
+                val url = call.request().url
+                Log.d(TAG, "HTTP ${response.code} ${url.host}${url.encodedPath}")
+            }
+
+            override fun callFailed(call: Call, ioe: IOException) {
+                val url = call.request().url
+                Log.d(
+                    TAG,
+                    "HTTP failed ${url.host}${url.encodedPath}: ${ioe.javaClass.simpleName}",
+                )
+            }
+        }
+    } else {
+        EventListener.NONE
+    }
+
     val directory = RadioBrowserClient(
         cache = DirectoryCache(File(appContext.cacheDir, "directory-cache")),
-        httpClient = HttpFactory.create(File(appContext.cacheDir, "http-cache")),
+        httpClient = HttpFactory.create(
+            cacheDirectory = File(appContext.cacheDir, "http-cache"),
+            eventListener = httpEventListener,
+        ),
     )
 
     val exploreRepository = ExploreRepository(directory)

@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -49,6 +50,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.mutadio.core.data.Settings
 import app.mutadio.core.model.Accent
+import app.mutadio.ui.common.BitrateStopsKbps
 import app.mutadio.ui.common.TerminalAction
 import app.mutadio.ui.common.terminalClickable
 import app.mutadio.ui.theme.LocalMutadioPalette
@@ -56,9 +58,6 @@ import app.mutadio.ui.theme.MutadioType
 import app.mutadio.ui.theme.paletteFor
 import app.mutadio.viz.Receivers
 import java.util.Locale
-
-/** The four quality-floor stops the settings sheet offers. */
-private val BitrateStops = listOf(0, 96, 128, 192)
 
 /**
  * Terminal-styled settings, opened from the SET action. Every edit is written
@@ -105,8 +104,10 @@ fun SettingsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp),
         containerColor = palette.surface,
         contentColor = palette.bright,
+        tonalElevation = 0.dp,
         scrimColor = Color.Black.copy(alpha = 0.6f),
         contentWindowInsets = {
             WindowInsets.safeDrawing.only(
@@ -153,7 +154,7 @@ fun SettingsSheet(
             Spacer(modifier = Modifier.height(18.dp))
             SectionLabel("MINIMUM BITRATE")
             Row(modifier = Modifier.fillMaxWidth()) {
-                BitrateStops.forEach { kbps ->
+                BitrateStopsKbps.forEach { kbps ->
                     BitrateSegment(
                         kbps = kbps,
                         selected = settings.minBitrateKbps == kbps,

@@ -32,12 +32,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.mutadio.core.geo.Geo
-import app.mutadio.core.geo.LatLon
 import app.mutadio.core.geo.StationCluster
 import app.mutadio.core.model.Station
 import app.mutadio.ui.common.stationMeta
 import app.mutadio.ui.common.terminalClickable
+import app.mutadio.ui.shell.StationQueues
 import app.mutadio.ui.theme.LocalMutadioPalette
 import app.mutadio.ui.theme.MutadioType
 import java.util.Locale
@@ -57,19 +56,12 @@ fun StationSheet(
 ) {
     val palette = LocalMutadioPalette.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val centre = remember(cluster) { LatLon(cluster.centerLat, cluster.centerLon) }
     val ordered = remember(cluster) {
-        cluster.stations
-            .map { station ->
-                station to Geo.haversineKm(
-                    centre,
-                    LatLon(
-                        station.latitude ?: cluster.centerLat,
-                        station.longitude ?: cluster.centerLon,
-                    ),
-                )
-            }
-            .sortedBy { (_, distanceKm) -> distanceKm }
+        StationQueues.orderedByDistance(
+            stations = cluster.stations,
+            centerLat = cluster.centerLat,
+            centerLon = cluster.centerLon,
+        )
     }
     val countLabel = if (cluster.count == 1) "1 STATION" else "${cluster.count} STATIONS"
 
@@ -124,11 +116,11 @@ fun StationSheet(
             )
             Spacer(modifier = Modifier.height(8.dp))
 
-            ordered.forEachIndexed { index, (station, distanceKm) ->
+            ordered.forEachIndexed { index, row ->
                 StationSheetRow(
-                    station = station,
-                    distance = formatDistance(distanceKm),
-                    onClick = { onOpenStation(station) },
+                    station = row.station,
+                    distance = formatDistance(row.distanceKm),
+                    onClick = { onOpenStation(row.station) },
                 )
                 if (index < ordered.lastIndex) {
                     HorizontalDivider(thickness = 1.dp, color = palette.line)

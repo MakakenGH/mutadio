@@ -62,10 +62,10 @@ data class StationDto(
     val longitude: Double? = null,
 ) {
     fun toStation(): Station {
-        val fallbackUrl = resolvedUrl?.trim()?.takeIf { it.isNotEmpty() } ?: url
+        val fallbackUrl = resolvedUrl?.trim()?.takeIf { it.isNotEmpty() } ?: url.trim()
         return Station(
             id = stationUuid,
-            name = name.trim().ifEmpty { UNNAMED_STATION },
+            name = sanitizeStationName(name),
             url = url,
             resolvedUrl = fallbackUrl,
             homepage = homepage?.takeIf { it.isNotBlank() },
@@ -92,6 +92,46 @@ data class StationDto(
 
     companion object {
         const val UNNAMED_STATION = "Unnamed station"
+        const val MAX_STATION_NAME_LENGTH = 200
+
+        /**
+         * Directory names are community-entered. Strip ISO control and bidi
+         * control characters, collapse whitespace, cap the displayed length,
+         * then fall back to [UNNAMED_STATION].
+         */
+        internal fun sanitizeStationName(raw: String): String {
+            val builder = StringBuilder(raw.length)
+            var lastWasSpace = false
+            for (ch in raw) {
+                val code = ch.code
+                val control = code <= 0x1F || code in 0x7F..0x9F
+                val bidi = ch == '\u200E' || ch == '\u200F' ||
+                    code in 0x202A..0x202E || code in 0x2066..0x2069
+                if (control || bidi) {
+                    // Control whitespace still separates words; other controls
+                    // and bidi overrides are removed entirely.
+                    if (control && ch.isWhitespace() && !lastWasSpace) {
+                        builder.append(' ')
+                        lastWasSpace = true
+                    }
+                    continue
+                }
+                if (ch.isWhitespace()) {
+                    if (!lastWasSpace) {
+                        builder.append(' ')
+                        lastWasSpace = true
+                    }
+                } else {
+                    builder.append(ch)
+                    lastWasSpace = false
+                }
+            }
+            return builder.toString()
+                .trim()
+                .take(MAX_STATION_NAME_LENGTH)
+                .trim()
+                .ifEmpty { UNNAMED_STATION }
+        }
     }
 }
 

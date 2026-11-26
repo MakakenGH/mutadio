@@ -263,7 +263,11 @@ fun NowPlayingScreen(
                         modifier = Modifier.testTag("signal-lost"),
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                    TryNextStation(onClick = onTogglePlay)
+                    if (state.next != null) {
+                        TryNextStation(onClick = onTogglePlay)
+                    } else {
+                        StopStation(onClick = onTogglePlay)
+                    }
                 }
 
                 status != null -> {
@@ -410,6 +414,29 @@ private fun TryNextStation(onClick: () -> Unit) {
     ) {
         Text(
             text = "TRY NEXT STATION",
+            style = MutadioType.meta.copy(fontWeight = FontWeight.Medium),
+            color = palette.error,
+        )
+    }
+}
+
+/** The truthful action when the visible queue has no other station. */
+@Composable
+private fun StopStation(onClick: () -> Unit) {
+    val palette = LocalMutadioPalette.current
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .border(width = 1.dp, color = palette.error)
+            .semantics { contentDescription = "Stop playback" }
+            .terminalClickable(onClick = onClick)
+            .testTag("stop-station"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = "STOP",
             style = MutadioType.meta.copy(fontWeight = FontWeight.Medium),
             color = palette.error,
         )

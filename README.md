@@ -47,7 +47,8 @@ adb shell am start -n app.mutadio/.MainActivity
 The release APK at `dist/mutadio-0.1.apk` is signed with the debug keystore for
 personal sideloading only; it is not a Play Store artefact. On a phone, allow
 "install unknown apps" for the file manager or `adb` host that performs the
-install.
+install. Current artefact: 10,762,055 bytes, SHA-256
+`f6b3ba0efab1977aa5b27bb9100b1ef89cbe1f23156b5ed7b3ac6c8c317c1df1`.
 
 ## Where data lives
 
@@ -58,7 +59,8 @@ All user data is app-private under `filesDir` (usually
 - `filesDir/settings.json` — accent, minimum bitrate, HTTPS-only, reduced
   motion, receiver style and the last tuned station.
 - Cache data and the HTTP cache live under `cacheDir` and can be cleared by the
-  system at any time.
+  system at any time. Directory requests force the network: the app's own TTL
+  cache is the only stale source used for the offline badge.
 
 `android:allowBackup="false"` plus `res/xml/data_extraction_rules.xml` keeps
 these files out of Android cloud backup and device-to-device transfer.
@@ -90,7 +92,10 @@ MUTADIO_TEST_STREAM=https://example.test/stream.mp3 scripts/check_background.sh
 The launch extras (`app.mutadio.debug.STATION_NAME` and
 `app.mutadio.debug.STREAM_URL`) are read only when `BuildConfig.DEBUG` is true;
 release builds ignore them. The script's default stream is SomaFM Groove Salad
-(`https://ice1.somafm.com/groovesalad-128-mp3`), a public MP3 stream.
+(`https://ice1.somafm.com/groovesalad-128-mp3`), a public MP3 stream. The debug
+station uses the reserved id `app.mutadio.debug-background-test`; the service
+never records it in the library or persists it as the last station, so running
+the check does not pollute Explore, Library or Settings.
 
 ## Map data
 
@@ -135,7 +140,12 @@ icon fonts, no shadows, no gradients and no dynamic colour.
   and does not strip or re-encode stream audio.
 - **Broken streams**: a station marked OK can still be offline. Mutadio retries,
   tries fallback URLs, then shows `SIGNAL LOST` with a next-station action.
-  There is no guarantee every directory entry plays.
+  Retry budgets refresh only after 10 seconds of continuous playback, so a
+  flapping stream cannot retry forever or fall back to a known-dead URL. There
+  is no guarantee every directory entry plays.
+- **Controller access**: only the system media controller and Mutadio's own
+  same-package/same-UID controller receive playback commands. Third-party apps
+  can observe the session but cannot tune, prepare or play a station.
 - **HTTP streams**: hidden by default (`HTTPS ONLY`). Turning HTTPS-only off
   allows HTTP-only stations; those streams are public but unencrypted.
 - **HLS and the visualizer**: HLS playback is supported. On some HLS streams

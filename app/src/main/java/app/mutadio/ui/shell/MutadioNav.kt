@@ -29,6 +29,7 @@ import app.mutadio.ui.player.NowPlayingScreen
 import app.mutadio.ui.player.PlayerUiState
 import app.mutadio.ui.player.PlayerViewModel
 import app.mutadio.ui.player.ReceiverPanel
+import app.mutadio.ui.player.shouldAnimateReceiver
 
 enum class Tab {
     EXPLORE,
@@ -92,7 +93,16 @@ internal fun MutadioNavHost(
                 state = exploreState,
                 onQueryChange = exploreViewModel::setQuery,
                 onOpenStation = { station ->
-                    navController.openStation(station, onTuneStation)
+                    navController.openStation(
+                        station = station,
+                        queue = StationQueues.explore(
+                            query = exploreState.query,
+                            results = exploreState.results,
+                            home = exploreState.home,
+                            tuned = station,
+                        ),
+                        onTuneStation = onTuneStation,
+                    )
                 },
                 onToggleFavourite = graph.libraryRepository::toggleFavourite,
                 onOpenMap = {
@@ -150,7 +160,10 @@ internal fun MutadioNavHost(
                         receiverId = playerState.receiverId,
                         playing = playerState.playback is PlaybackUiState.Playing,
                         accent = accent,
-                        animate = !reduceMotion,
+                        animate = shouldAnimateReceiver(
+                            reduceMotion = reduceMotion,
+                            playback = playerState.playback,
+                        ),
                         modifier = modifier,
                     )
                 },
@@ -168,7 +181,15 @@ internal fun MutadioNavHost(
                 favourites = libraryState.favourites,
                 recents = libraryState.recents,
                 onOpenStation = { station ->
-                    navController.openStation(station, onTuneStation)
+                    navController.openStation(
+                        station = station,
+                        queue = StationQueues.library(
+                            favourites = libraryState.favourites.map { it.station },
+                            recents = libraryState.recents.map { it.station },
+                            tuned = station,
+                        ),
+                        onTuneStation = onTuneStation,
+                    )
                 },
                 onToggleFavourite = libraryViewModel::toggleFavourite,
                 onExport = onExport,
@@ -179,8 +200,9 @@ internal fun MutadioNavHost(
 
 private fun NavHostController.openStation(
     station: Station,
+    queue: List<Station>,
     onTuneStation: (Station, List<Station>) -> Unit,
 ) {
-    onTuneStation(station, emptyList())
+    onTuneStation(station, queue)
     navigate(Routes.PLAYER) { launchSingleTop = true }
 }
