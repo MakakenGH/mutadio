@@ -4,8 +4,10 @@ import com.google.common.truth.Truth.assertThat
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.thread
 import kotlin.math.abs
 import org.junit.Test
@@ -48,6 +50,22 @@ class PcmTapTest {
     }
 
     @Test
+    fun `publish leaves the input buffer position and limit unchanged`() {
+        val tap = PcmTap()
+        tap.onFormat(48_000, 1, pcm16)
+        val buffer = pcm16Mono(FloatArray(1024) { 0.25f })
+        buffer.position(4)
+        val beforePosition = buffer.position()
+        val beforeLimit = buffer.limit()
+
+        tap.publish(buffer, 100)
+
+        assertThat(buffer.position()).isEqualTo(beforePosition)
+        assertThat(buffer.limit()).isEqualTo(beforeLimit)
+        assertThat(tap.snapshot(100)!!.samples).hasLength(2048)
+    }
+
+    @Test
     fun `a buffer longer than the window keeps the newest samples`() {
         val tap = PcmTap()
         tap.onFormat(48_000, 1, pcm16)
@@ -84,6 +102,20 @@ class PcmTapTest {
     }
 
     @Test
+    fun `reconfiguring with the same format also resets the window`() {
+        val tap = PcmTap()
+        tap.onFormat(48_000, 1, pcm16)
+        tap.publish(pcm16Mono(FloatArray(2048) { 0.5f }), 100)
+        assertThat(tap.snapshot(100)).isNotNull()
+
+        tap.onFormat(48_000, 1, pcm16)
+
+        assertThat(tap.sampleRateHz).isEqualTo(48_000)
+        assertThat(tap.lastCapturedAtMs).isEqualTo(0)
+        assertThat(tap.snapshot(100)).isNull()
+    }
+
+    @Test
     fun `frames and last capture are readable for diagnostics`() {
         val tap = PcmTap()
         assertThat(tap.framesPublished).isEqualTo(0)
@@ -97,6 +129,45 @@ class PcmTapTest {
         tap.publish(pcm16Mono(FloatArray(256) { 0.5f }), 1_300)
         assertThat(tap.framesPublished).isEqualTo(2)
         assertThat(tap.lastCapturedAtMs).isEqualTo(1_300)
+    }
+
+    @Test(timeout = 10_000)
+    fun `publish drops instead of waiting when the snapshot lock is held`() {
+        val lock = ReentrantLock()
+        val tap = PcmTap(lock)
+        tap.onFormat(48_000, 1, pcm16)
+        tap.publish(pcm16Mono(FloatArray(2048) { 0.25f }), 100)
+        assertThat(tap.framesPublished).isEqualTo(1)
+
+        val held = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val holder = thread(name = "snapshot-lock-holder") {
+            lock.lock()
+            try {
+                held.countDown()
+                release.await()
+            } finally {
+                lock.unlock()
+            }
+        }
+
+        assertThat(held.await(5, TimeUnit.SECONDS)).isTrue()
+        try {
+            // If publish waited for the lock, this would deadlock until the
+            // rollout timeout instead of incrementing the drop counter.
+            tap.publish(pcm16Mono(FloatArray(2048) { 0.5f }), 200)
+
+            assertThat(tap.framesPublished).isEqualTo(1)
+            assertThat(tap.framesDropped).isEqualTo(1)
+        } finally {
+            release.countDown()
+            holder.join(5_000)
+        }
+
+        tap.publish(pcm16Mono(FloatArray(2048) { 0.75f }), 300)
+        assertThat(tap.framesPublished).isEqualTo(2)
+        assertThat(tap.framesDropped).isEqualTo(1)
+        assertThat(tap.snapshot(300)!!.samples[0]).isWithin(1e-4f).of(0.75f)
     }
 
     @Test(timeout = 10_000)
@@ -151,7 +222,8 @@ class PcmTapTest {
 
         assertThat(failure.get()).isNull()
         assertThat(snapshots).isAtLeast(1)
-        assertThat(tap.framesPublished).isEqualTo(2_000)
+        assertThat(tap.framesPublished).isAtLeast(1)
+        assertThat(tap.framesPublished + tap.framesDropped).isEqualTo(2_000)
     }
 
     private fun checkFrame(frame: PcmFrame) {

@@ -5,12 +5,12 @@ import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.audio.AudioSink
-import androidx.media3.exoplayer.audio.DefaultAudioSink
 
 /**
- * Builds the normal Media3 audio sink inside a [TapAudioSink]. Offload is left
- * at DefaultAudioSink's default (off) so decoded PCM always reaches the sink
- * and therefore the visualizer tap.
+ * Wraps the renderers factory's normal audio sink in a [TapAudioSink] so the
+ * visualizer sees decoded PCM. Delegating construction to the superclass keeps
+ * future Media3 sink defaults (including offload remaining off by default)
+ * intact.
  *
  * Media3 1.5.1 signature:
  * `protected AudioSink buildAudioSink(Context, boolean enableFloatOutput,
@@ -27,10 +27,11 @@ class TapRenderersFactory(
         enableFloatOutput: Boolean,
         enableAudioTrackPlaybackParams: Boolean,
     ): AudioSink {
-        val sink = DefaultAudioSink.Builder(context)
-            .setEnableFloatOutput(enableFloatOutput)
-            .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-            .build()
+        val sink = checkNotNull(
+            super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams),
+        ) {
+            "DefaultRenderersFactory returned no audio sink"
+        }
         return TapAudioSink(sink, tap)
     }
 }

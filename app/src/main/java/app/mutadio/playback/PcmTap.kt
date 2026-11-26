@@ -1,6 +1,7 @@
 package app.mutadio.playback
 
 import java.nio.ByteBuffer
+import java.util.concurrent.locks.ReentrantLock
 
 /** A short mono window of decoded audio plus the format and capture time. */
 data class PcmFrame(
@@ -13,17 +14,26 @@ data class PcmFrame(
  * Audio-thread to UI-thread bridge for the visualizer.
  *
  * The audio thread keeps the latest [WINDOW_SIZE] mono samples. [publish]
- * mixes into a preallocated buffer, builds the next window in the buffer that
- * is not currently published, and swaps the published index under a short
- * lock. [snapshot] copies the published window into a reused array under that
- * same lock, so the audio thread only ever waits for the pointer swap.
+ * mixes into a preallocated buffer and builds the next window in the buffer
+ * that is not currently published, all outside the lock. The pointer swap is
+ * attempted with `tryLock`: if the UI is copying the snapshot, the frame is
+ * dropped and the producer returns immediately. The audio renderer therefore
+ * never waits on the UI thread or a GC pause. [framesDropped] counts those
+ * skipped visualizer frames.
+ *
+ * [snapshot] copies the published window into one reused array under the lock
+ * and builds the [PcmFrame] wrapper after unlocking. Only one consumer may call
+ * [snapshot]; the returned array is valid until that consumer's next call.
  *
  * No Android or Media3 types are used here; the audio sink supplies the
  * elapsed-realtime timestamps.
  */
-class PcmTap {
+class PcmTap internal constructor(
+    private val lock: ReentrantLock,
+) {
 
-    private val lock = Any()
+    constructor() : this(ReentrantLock())
+
     private val buffers = arrayOf(FloatArray(WINDOW_SIZE), FloatArray(WINDOW_SIZE))
     private val incoming = FloatArray(WINDOW_SIZE)
     private val snapshotSamples = FloatArray(WINDOW_SIZE)
@@ -36,6 +46,9 @@ class PcmTap {
 
     @Volatile
     private var frameCount = 0L
+
+    @Volatile
+    private var droppedFrames = 0L
 
     @Volatile
     private var formatGeneration = 0
@@ -55,23 +68,25 @@ class PcmTap {
     /** Number of buffers published since the process started. */
     val framesPublished: Long get() = frameCount
 
+    /** Number of visualizer frames dropped because the UI held the snapshot. */
+    val framesDropped: Long get() = droppedFrames
+
     /** Elapsed-realtime timestamp of the newest published buffer, or 0. */
     val lastCapturedAtMs: Long get() = lastCaptureMs
 
     fun onFormat(sampleRateHz: Int, channelCount: Int, encoding: Int) {
-        if (sampleRateHz == formatRateHz &&
-            channelCount == formatChannels &&
-            encoding == formatEncoding
-        ) {
-            return
-        }
-        synchronized(lock) {
+        // Every configure means a new decode session, even when the values are
+        // unchanged; never publish audio from the previous session as current.
+        lock.lock()
+        try {
             formatRateHz = sampleRateHz
             formatChannels = channelCount
             formatEncoding = encoding
             formatGeneration += 1
             publishedIndex = -1
             lastCaptureMs = 0L
+        } finally {
+            lock.unlock()
         }
     }
 
@@ -132,12 +147,18 @@ class PcmTap {
             System.arraycopy(incoming, 0, back, WINDOW_SIZE - count, count)
         }
 
-        synchronized(lock) {
-            if (generation == formatGeneration && formatChannels > 0) {
-                publishedIndex = next
-                lastCaptureMs = nowMs
-                frameCount += 1
+        if (lock.tryLock()) {
+            try {
+                if (generation == formatGeneration && formatChannels > 0) {
+                    publishedIndex = next
+                    lastCaptureMs = nowMs
+                    frameCount += 1
+                }
+            } finally {
+                lock.unlock()
             }
+        } else {
+            droppedFrames += 1
         }
     }
 
@@ -145,21 +166,28 @@ class PcmTap {
      * Copies the latest window for the UI. Returns null until a format has
      * been reported and at least one buffer published. The returned frame
      * wraps one reused array; it is valid until the next snapshot call on the
-     * same thread. `nowMs` is accepted for the briefed interface; age is
-     * judged by the caller from [PcmFrame.capturedAtMs].
+     * same (single) consumer. `nowMs` is accepted for the briefed interface;
+     * age is judged by the caller from [PcmFrame.capturedAtMs].
      */
     @Suppress("UNUSED_PARAMETER")
     fun snapshot(nowMs: Long): PcmFrame? {
-        synchronized(lock) {
+        var rateHz = 0
+        var capturedAtMs = 0L
+        lock.lock()
+        try {
             val index = publishedIndex
             if (index < 0) return null
             System.arraycopy(buffers[index], 0, snapshotSamples, 0, WINDOW_SIZE)
-            return PcmFrame(
-                sampleRateHz = formatRateHz,
-                samples = snapshotSamples,
-                capturedAtMs = lastCaptureMs,
-            )
+            rateHz = formatRateHz
+            capturedAtMs = lastCaptureMs
+        } finally {
+            lock.unlock()
         }
+        return PcmFrame(
+            sampleRateHz = rateHz,
+            samples = snapshotSamples,
+            capturedAtMs = capturedAtMs,
+        )
     }
 
     companion object {

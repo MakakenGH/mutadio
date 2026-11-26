@@ -276,6 +276,7 @@ private fun TapDiagnostics(tap: PcmTap) {
     val palette = LocalMutadioPalette.current
     var framesPerSecond by remember { mutableFloatStateOf(0f) }
     var lastFrameAgeMs by remember { mutableLongStateOf(-1L) }
+    var droppedFrames by remember { mutableLongStateOf(0L) }
     var synthetic by remember { mutableStateOf(true) }
     var fps by remember { mutableFloatStateOf(0f) }
 
@@ -288,6 +289,7 @@ private fun TapDiagnostics(tap: PcmTap) {
             val count = tap.framesPublished
             val elapsed = (now - lastAt).coerceAtLeast(1L)
             framesPerSecond = (count - lastCount) * 1_000f / elapsed
+            droppedFrames = tap.framesDropped
             val capturedAt = tap.lastCapturedAtMs
             lastFrameAgeMs = if (capturedAt > 0L) {
                 (now - capturedAt).coerceAtLeast(0L)
@@ -324,14 +326,15 @@ private fun TapDiagnostics(tap: PcmTap) {
             .padding(horizontal = 16.dp, vertical = 6.dp),
     ) {
         val age = if (lastFrameAgeMs < 0L) "--" else "$lastFrameAgeMs ms"
+        val dropped = if (droppedFrames > 0L) " · DROP $droppedFrames" else ""
         Text(
-            text = "TAP ${formatRate(framesPerSecond)} f/s · AGE $age",
+            text = "BUF/S ${formatRate(framesPerSecond)} · AGE $age$dropped",
             style = MutadioType.micro,
             color = palette.mid,
         )
         Text(
-            text = "SYNTHETIC ${if (synthetic) "yes" else "no"} · UI " +
-                "${formatRate(fps)} fps",
+            text = "SYNTHETIC ${if (synthetic) "yes" else "no"} · UI FPS " +
+                formatRate(fps),
             style = MutadioType.micro,
             color = if (synthetic) palette.warning else palette.dim,
         )

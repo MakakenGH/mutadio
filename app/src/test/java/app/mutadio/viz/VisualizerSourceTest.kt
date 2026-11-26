@@ -69,6 +69,23 @@ class VisualizerSourceTest {
     }
 
     @Test
+    fun `paused visualizer motion changes between frames`() {
+        val source = VisualizerSource(PcmTap(), SyntheticSpectrum(seed = 3))
+
+        val first = source.spectrum(1_000, playing = false)
+        val firstBands = first.bands.copyOf()
+        val second = source.spectrum(2_000, playing = false)
+
+        assertThat(first.isSynthetic).isTrue()
+        assertThat(second.isSynthetic).isTrue()
+        assertThat(
+            second.bands.indices.any {
+                abs(second.bands[it] - firstBands[it]) > 1e-3f
+            },
+        ).isTrue()
+    }
+
+    @Test
     fun `absent frames fall back to synthetic`() {
         val tap = PcmTap()
         tap.onFormat(48_000, 1, pcm16)
