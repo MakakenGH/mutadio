@@ -1,11 +1,19 @@
 package app.mutadio.ui.shell
 
+import android.util.Log
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import app.mutadio.AppGraph
+import app.mutadio.BuildConfig
 import app.mutadio.core.model.Accent
 import app.mutadio.core.model.Station
 import app.mutadio.playback.PlaybackUiState
@@ -15,6 +23,8 @@ import app.mutadio.ui.explore.ExploreViewModel
 import app.mutadio.ui.library.LibraryScreen
 import app.mutadio.ui.library.LibraryUiState
 import app.mutadio.ui.library.LibraryViewModel
+import app.mutadio.ui.map.MapScreen
+import app.mutadio.ui.map.MapViewModel
 import app.mutadio.ui.player.NowPlayingScreen
 import app.mutadio.ui.player.PlayerUiState
 import app.mutadio.ui.player.PlayerViewModel
@@ -96,10 +106,43 @@ internal fun MutadioNavHost(
                 onCloseFilters = exploreViewModel::closeFilters,
                 onApplyFilters = exploreViewModel::applyFilters,
                 onSpin = exploreViewModel::spin,
+                worldDots = graph.worldDots,
                 favouriteIds = libraryState.favourites.map { it.station.id }.toSet(),
             )
         }
-        composable(Routes.MAP) { MapPlaceholder() }
+        composable(Routes.MAP) {
+            val mapViewModel: MapViewModel = viewModel(
+                factory = remember(graph) {
+                    viewModelFactory {
+                        initializer {
+                            MapViewModel(
+                                directory = graph.directory,
+                                settings = graph.settingsRepository,
+                                log = { message ->
+                                    if (BuildConfig.DEBUG) Log.d("MapViewModel", message)
+                                },
+                            )
+                        }
+                    }
+                },
+            )
+            val mapState by mapViewModel.state.collectAsStateWithLifecycle()
+
+            MapScreen(
+                state = mapState,
+                dots = graph.worldDots,
+                onLoad = mapViewModel::load,
+                onViewportChange = mapViewModel::setViewport,
+                onSelect = mapViewModel::select,
+                onClearSelection = mapViewModel::clearSelection,
+                onOpenStation = { station, queue ->
+                    graph.playbackRepository.tune(station, queue)
+                    mapViewModel.clearSelection()
+                    navController.navigate(Routes.PLAYER) { launchSingleTop = true }
+                },
+                onClose = { navController.popBackStack() },
+            )
+        }
         composable(Routes.PLAYER) {
             NowPlayingScreen(
                 state = playerState.playback,

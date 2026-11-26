@@ -145,10 +145,17 @@ private fun MutadioShell(graph: AppGraph, settings: Settings) {
         modifier = Modifier.fillMaxSize(),
         color = palette.background,
     ) {
+        // The map is edge-to-edge and handles its own status/navigation bar
+        // insets; every other surface stays inside the safe drawing area.
+        val shellInsets = if (fullScreen) {
+            Modifier
+        } else {
+            Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing),
+                .then(shellInsets),
         ) {
             if (!fullScreen) {
                 WordmarkBar(tap = graph.pcmTap)

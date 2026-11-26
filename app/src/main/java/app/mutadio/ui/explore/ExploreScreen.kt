@@ -1,7 +1,5 @@
 package app.mutadio.ui.explore
 
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -36,7 +34,6 @@ import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -45,6 +42,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.mutadio.core.explore.HomeFeed
+import app.mutadio.core.geo.WorldDots
 import app.mutadio.core.model.Station
 import app.mutadio.core.model.StationFilters
 import app.mutadio.ui.common.OfflineBadge
@@ -53,6 +51,7 @@ import app.mutadio.ui.common.StationRow
 import app.mutadio.ui.common.Stock
 import app.mutadio.ui.common.TerminalAction
 import app.mutadio.ui.common.terminalClickable
+import app.mutadio.ui.map.WorldMapPreview
 import app.mutadio.ui.theme.LocalMutadioPalette
 import app.mutadio.ui.theme.MutadioType
 
@@ -74,6 +73,7 @@ fun ExploreScreen(
     onCloseFilters: () -> Unit,
     onApplyFilters: (StationFilters) -> Unit,
     onSpin: () -> Unit,
+    worldDots: WorldDots,
     favouriteIds: Set<String> = emptySet(),
 ) {
     val palette = LocalMutadioPalette.current
@@ -94,7 +94,7 @@ fun ExploreScreen(
             onOpenFilters = onOpenFilters,
         )
         Spacer(modifier = Modifier.height(16.dp))
-        MapPreview(onClick = onOpenMap)
+        WorldMapPreview(dots = worldDots, onOpenMap = onOpenMap)
         Spacer(modifier = Modifier.height(16.dp))
 
         if (state.fromCache) {
@@ -367,79 +367,6 @@ private fun FilterChip(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-    }
-}
-
-@Composable
-private fun MapPreview(onClick: () -> Unit) {
-    val palette = LocalMutadioPalette.current
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(132.dp)
-            .background(palette.surface)
-            .border(width = 1.dp, color = palette.line)
-            .semantics { contentDescription = "Open world map" }
-            .terminalClickable(onClick = onClick)
-            .testTag("map-preview"),
-    ) {
-        MapDots(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(14.dp),
-        )
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(12.dp),
-        ) {
-            Text(
-                text = "THE WORLD",
-                style = MutadioType.title,
-                color = palette.accent,
-            )
-            Text(
-                text = "TAP TO EXPLORE",
-                style = MutadioType.micro,
-                color = palette.dim,
-            )
-        }
-        Text(
-            text = "MAP",
-            style = MutadioType.micro,
-            color = palette.dim,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(12.dp),
-        )
-    }
-}
-
-@Composable
-private fun MapDots(modifier: Modifier = Modifier) {
-    val palette = LocalMutadioPalette.current
-
-    Canvas(modifier = modifier.clearAndSetSemantics { }) {
-        val columns = 32
-        val rows = 10
-        val stepX = size.width / columns
-        val stepY = size.height / rows
-        val dot = 1.5.dp.toPx()
-        for (row in 0 until rows) {
-            for (column in 0 until columns) {
-                val wobble = ((column * 7 + row * 11) % 13)
-                if (wobble < 4) continue
-                drawRect(
-                    color = palette.dim.copy(alpha = 0.55f),
-                    topLeft = androidx.compose.ui.geometry.Offset(
-                        x = column * stepX + stepX / 2f - dot / 2f,
-                        y = row * stepY + stepY / 2f - dot / 2f,
-                    ),
-                    size = androidx.compose.ui.geometry.Size(dot, dot),
-                )
-            }
-        }
     }
 }
 

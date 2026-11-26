@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import app.mutadio.core.explore.HomeFeed
+import app.mutadio.core.geo.WorldDots
 import app.mutadio.core.model.Station
 import app.mutadio.core.model.StationFilters
 import app.mutadio.core.net.CountryOption
@@ -191,6 +192,7 @@ class ExploreScreenTest {
                         state = state.copy(filters = it, showFilters = false)
                     },
                     onSpin = {},
+                    worldDots = WorldDots(ByteArray(720 * 360 / 8)),
                     favouriteIds = favouriteIds,
                 )
             }
