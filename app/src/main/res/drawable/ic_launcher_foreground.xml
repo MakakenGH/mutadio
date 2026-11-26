@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Adaptive-icon foreground: three concentric arcs with an open south gap and a
+  centre dot. The arcs stay inside the 72 dp adaptive safe zone.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M45.1,78.4 A26,26 0 1,1 62.9,78.4"
+        android:strokeColor="#7CFC9A"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.6" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M47.8,70.9 A18,18 0 1,1 60.2,70.9"
+        android:strokeColor="#7CFC9A"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.2" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M50.6,63.4 A10,10 0 1,1 57.4,63.4"
+        android:strokeColor="#7CFC9A"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.8" />
+    <path
+        android:fillColor="#7CFC9A"
+        android:pathData="M54,50.8 a3.2,3.2 0 1,1 0,6.4 a3.2,3.2 0 1,1 0,-6.4" />
+</vector>

@@ -18,9 +18,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -33,7 +36,7 @@ import kotlinx.coroutines.launch
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
 class ExploreViewModel(
     private val repo: ExploreSource,
-    settings: SettingsRepository,
+    private val settings: SettingsRepository,
 ) : ViewModel() {
 
     private val initialSettings = settings.settings.value
@@ -61,10 +64,11 @@ class ExploreViewModel(
     init {
         loadTaxonomy()
         observeRequests()
+        observeSettings()
     }
 
     fun setQuery(q: String) {
-        _state.update { it.copy(query = q) }
+        _state.update { it.copy(query = q, isQueryPending = q.isNotBlank()) }
         queryInput.value = q
     }
 
@@ -85,6 +89,7 @@ class ExploreViewModel(
         viewModelScope.launch {
             try {
                 val result = repo.spin(_state.value.filters)
+                _state.update { it.copy(error = null) }
                 result.data?.let { _spins.emit(it) }
             } catch (e: CancellationException) {
                 throw e
@@ -109,6 +114,31 @@ class ExploreViewModel(
             .launchIn(viewModelScope)
     }
 
+    /**
+     * Settings owns the global quality floor and HTTPS policy. A change made in
+     * the settings sheet applies to the current Explore session immediately
+     * while leaving country/language/genre/codec filters alone; the filter
+     * sheet can still override either value for this session.
+     */
+    private fun observeSettings() {
+        settings.settings
+            .map { it.minBitrateKbps to it.httpsOnly }
+            .distinctUntilChanged()
+            .drop(1)
+            .onEach { (minBitrate, httpsOnly) ->
+                val current = _state.value.filters
+                val next = current.copy(
+                    minBitrateKbps = minBitrate,
+                    httpsOnly = httpsOnly,
+                )
+                if (next != current) {
+                    _state.update { it.copy(filters = next) }
+                    filterInput.value = next
+                }
+            }
+            .launchIn(viewModelScope)
+    }
+
     private suspend fun load(request: Request) {
         val generation = ++latestGeneration
         _state.update { it.copy(isLoading = true, error = null) }
@@ -120,6 +150,7 @@ class ExploreViewModel(
                     it.copy(
                         home = feed,
                         isLoading = false,
+                        isQueryPending = pendingFor(it, request),
                         fromCache = feed.fromCache,
                     )
                 }
@@ -130,6 +161,7 @@ class ExploreViewModel(
                     it.copy(
                         results = result.data,
                         isLoading = false,
+                        isQueryPending = pendingFor(it, request),
                         fromCache = result.fromCache,
                     )
                 }
@@ -138,9 +170,19 @@ class ExploreViewModel(
             throw e
         } catch (_: Exception) {
             if (generation != latestGeneration) return
-            _state.update { it.copy(isLoading = false, error = ERROR_UNREACHABLE) }
+            _state.update {
+                it.copy(
+                    isLoading = false,
+                    isQueryPending = pendingFor(it, request),
+                    error = ERROR_UNREACHABLE,
+                )
+            }
         }
     }
+
+    /** Keep the skeleton up when a newer keystroke is still waiting to load. */
+    private fun pendingFor(state: ExploreUiState, request: Request): Boolean =
+        state.query != request.query && state.query.isNotBlank()
 
     private fun loadTaxonomy() {
         viewModelScope.launch {

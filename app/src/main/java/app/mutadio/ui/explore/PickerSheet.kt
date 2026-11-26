@@ -1,6 +1,7 @@
 package app.mutadio.ui.explore
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -25,9 +26,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -72,9 +76,10 @@ fun PickerSheet(
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
                         .terminalClickable(
-                            role = null,
+                            role = Role.RadioButton,
                             onClick = { onSelect(option.value) },
                         )
+                        .semantics { this.selected = isSelected }
                         .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -158,10 +163,12 @@ internal fun TerminalSheet(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.6f))
-                    .terminalClickable(
-                        role = null,
-                        onClick = onDismiss,
-                    ),
+                    // The scrim dismisses on tap but is deliberately not a
+                    // focusable control: TalkBack users use the labelled close
+                    // button or the system Back gesture.
+                    .pointerInput(onDismiss) {
+                        detectTapGestures { onDismiss() }
+                    },
             )
             Surface(
                 modifier = Modifier

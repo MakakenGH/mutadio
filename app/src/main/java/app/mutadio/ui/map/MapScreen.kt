@@ -1,6 +1,7 @@
 package app.mutadio.ui.map
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -125,7 +127,10 @@ private fun MapTopBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(palette.background),
+            .background(palette.background)
+            // The bar is opaque chrome; eat taps so a title tap cannot fall
+            // through to a cluster hidden underneath (landscape full-bleed).
+            .pointerInput(Unit) { detectTapGestures { } },
     ) {
         Row(
             modifier = Modifier

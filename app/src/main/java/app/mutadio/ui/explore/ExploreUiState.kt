@@ -19,6 +19,7 @@ data class ExploreUiState(
     val languages: List<LanguageOption> = emptyList(),
     val genres: List<String> = emptyList(),
     val isLoading: Boolean = false,
+    val isQueryPending: Boolean = false,
     val fromCache: Boolean = false,
     val error: String? = null,
     val showFilters: Boolean = false,

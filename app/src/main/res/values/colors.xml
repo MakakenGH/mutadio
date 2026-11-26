@@ -2,4 +2,5 @@
 <resources>
     <color name="mutadio_background">#0A0F0A</color>
     <color name="mutadio_accent">#7CFC9A</color>
+    <color name="ic_launcher_background">#0A0F0A</color>
 </resources>

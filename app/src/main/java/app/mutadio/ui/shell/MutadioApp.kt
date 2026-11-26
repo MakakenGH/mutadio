@@ -55,10 +55,12 @@ import androidx.navigation.compose.rememberNavController
 import app.mutadio.AppGraph
 import app.mutadio.BuildConfig
 import app.mutadio.core.data.Settings
+import app.mutadio.core.model.Station
 import app.mutadio.playback.PcmTap
 import app.mutadio.ui.explore.ExploreViewModel
 import app.mutadio.ui.library.LibraryViewModel
 import app.mutadio.ui.player.PlayerViewModel
+import app.mutadio.ui.settings.SettingsSheet
 import app.mutadio.ui.theme.LocalMutadioPalette
 import app.mutadio.ui.theme.MutadioTheme
 import app.mutadio.ui.theme.MutadioType
@@ -114,6 +116,17 @@ private fun MutadioShell(graph: AppGraph, settings: Settings) {
     val libraryState by libraryViewModel.state.collectAsStateWithLifecycle()
     val playerState by playerViewModel.state.collectAsStateWithLifecycle()
 
+    var settingsOpen by remember { mutableStateOf(false) }
+    val requestNotifications = rememberNotificationPermissionRequest()
+    val tuneStation: (Station, List<Station>) -> Unit = remember(graph, requestNotifications) {
+        { station, queue ->
+            // Ask on the first UI tune of the process; playback starts either
+            // way, so a denied prompt never blocks the radio.
+            requestNotifications()
+            graph.playbackRepository.tune(station, queue)
+        }
+    }
+
     val backStackEntry by navController.currentBackStackEntryAsState()
     val route = backStackEntry?.destination?.route
     val selectedTab = tabForRoute(route)
@@ -134,9 +147,9 @@ private fun MutadioShell(graph: AppGraph, settings: Settings) {
         graph.playbackRepository.connect()
     }
 
-    LaunchedEffect(exploreViewModel) {
+    LaunchedEffect(exploreViewModel, tuneStation) {
         exploreViewModel.spins.collect { station ->
-            graph.playbackRepository.tune(station)
+            tuneStation(station, emptyList())
             navController.navigate(Routes.PLAYER) { launchSingleTop = true }
         }
     }
@@ -158,7 +171,7 @@ private fun MutadioShell(graph: AppGraph, settings: Settings) {
                 .then(shellInsets),
         ) {
             if (!fullScreen) {
-                WordmarkBar(tap = graph.pcmTap)
+                WordmarkBar(tap = graph.pcmTap, onOpenSettings = { settingsOpen = true })
             }
 
             Box(modifier = Modifier.weight(1f)) {
@@ -174,6 +187,7 @@ private fun MutadioShell(graph: AppGraph, settings: Settings) {
                     accent = settings.accent,
                     reduceMotion = settings.reduceMotion,
                     onExport = exportLibrary,
+                    onTuneStation = tuneStation,
                 )
             }
 
@@ -202,10 +216,33 @@ private fun MutadioShell(graph: AppGraph, settings: Settings) {
             }
         }
     }
+
+    if (settingsOpen) {
+        SettingsSheet(
+            settings = settings,
+            onAccentChange = { accent ->
+                graph.settingsRepository.update { it.copy(accent = accent) }
+            },
+            onMinBitrateChange = { kbps ->
+                graph.settingsRepository.update { it.copy(minBitrateKbps = kbps) }
+            },
+            onHttpsOnlyChange = { httpsOnly ->
+                graph.settingsRepository.update { it.copy(httpsOnly = httpsOnly) }
+            },
+            onReduceMotionChange = { reduce ->
+                graph.settingsRepository.update { it.copy(reduceMotion = reduce) }
+            },
+            onReceiverChange = { receiverId ->
+                graph.settingsRepository.update { it.copy(receiverId = receiverId) }
+            },
+            exportJson = graph.libraryRepository::exportJson,
+            onDismiss = { settingsOpen = false },
+        )
+    }
 }
 
 @Composable
-private fun WordmarkBar(tap: PcmTap) {
+private fun WordmarkBar(tap: PcmTap, onOpenSettings: () -> Unit) {
     val palette = LocalMutadioPalette.current
     val settingsInteraction = remember { MutableInteractionSource() }
     val settingsPressed by settingsInteraction.collectIsPressedAsState()
@@ -247,6 +284,7 @@ private fun WordmarkBar(tap: PcmTap) {
                 modifier = Modifier
                     .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                     .semantics { contentDescription = "Settings" }
+                    .testTag("settings-open")
                     .background(
                         if (settingsPressed) {
                             palette.accent.copy(alpha = 0.06f)
@@ -257,7 +295,7 @@ private fun WordmarkBar(tap: PcmTap) {
                     .clickable(
                         interactionSource = settingsInteraction,
                         indication = null,
-                        onClick = {},
+                        onClick = onOpenSettings,
                     )
                     .padding(horizontal = 4.dp),
                 contentAlignment = Alignment.Center,

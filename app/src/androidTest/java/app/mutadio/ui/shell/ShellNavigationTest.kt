@@ -38,6 +38,12 @@ class ShellNavigationTest {
             rule.onNodeWithText("NO SIGNALS SAVED").assertIsDisplayed()
             rule.onNodeWithTag("tab-explore").performClick()
             rule.onNodeWithText("SEARCH STATIONS").assertIsDisplayed()
+
+            rule.onNodeWithTag("settings-open").performClick()
+            rule.onNodeWithText("HTTPS ONLY").assertIsDisplayed()
+            rule.onNodeWithText("MINIMUM BITRATE").assertIsDisplayed()
+            rule.onNodeWithTag("settings-about").assertIsDisplayed()
+            rule.onNodeWithTag("settings-close").performClick()
         }
     }
 }

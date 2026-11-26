@@ -234,7 +234,8 @@ private fun SearchField(query: String, onQueryChange: (String) -> Unit) {
             .heightIn(min = 48.dp)
             .border(width = 1.dp, color = palette.line)
             .padding(start = 12.dp)
-            .testTag("search-field"),
+            .testTag("search-field")
+            .semantics { contentDescription = "Search stations" },
         decorationBox = { innerTextField ->
             Row(
                 modifier = Modifier
@@ -355,6 +356,7 @@ private fun FilterChip(
     Box(
         modifier = modifier
             .heightIn(min = 48.dp)
+            .sizeIn(minWidth = 48.dp)
             .border(width = 1.dp, color = if (active) palette.accent else palette.line)
             .terminalClickable(onClick = onClick)
             .padding(horizontal = 9.dp),
@@ -451,7 +453,7 @@ private fun SearchResults(
     val palette = LocalMutadioPalette.current
 
     when {
-        state.results.isEmpty() && state.isLoading -> Stock()
+        state.results.isEmpty() && (state.isLoading || state.isQueryPending) -> Stock()
 
         state.results.isEmpty() && state.error == null -> EmptyMessage(
             title = "NO STATIONS MATCH",

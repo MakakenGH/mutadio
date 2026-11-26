@@ -53,6 +53,8 @@ import app.mutadio.core.geo.WorldProjection
 import app.mutadio.ui.common.terminalClickable
 import app.mutadio.ui.theme.LocalMutadioPalette
 import app.mutadio.ui.theme.MutadioType
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
@@ -185,6 +187,7 @@ fun WorldMapCanvas(
         }
         drawBandLabels(
             map = map,
+            viewport = viewport,
             paint = labelPaint,
             safeLeft = safeLeft,
             safeTop = safeTop,
@@ -327,9 +330,14 @@ private fun DrawScope.drawLandField(
  * Small viewport labels, drawn outside the frame only when that space is
  * clear of the top chrome and the safe-area bottom. Short/landscape canvases
  * omit the labels rather than draw them under chrome or a display cutout.
+ *
+ * The values are derived from the current camera: latitude on the top-left and
+ * bottom-right, longitude on the top-right and bottom-left. They therefore stay
+ * truthful while panning and zooming instead of repeating the zoom-1 poles.
  */
 private fun DrawScope.drawBandLabels(
     map: Rect,
+    viewport: MapViewport,
     paint: Paint,
     safeLeft: Float,
     safeTop: Float,
@@ -353,16 +361,35 @@ private fun DrawScope.drawBandLabels(
     val bottomBaseline = map.bottom + gap + textSize
     val drawBottom = bottomBaseline <= size.height - safeBottom
 
+    val topLat = formatLat(WorldProjection.unproject(viewport, 0.5f, 0f).lat)
+    val bottomLat = formatLat(WorldProjection.unproject(viewport, 0.5f, 1f).lat)
+    val leftLon = formatLon(WorldProjection.unproject(viewport, 0f, 0.5f).lon)
+    val rightLon = formatLon(WorldProjection.unproject(viewport, 1f, 0.5f).lon)
+
     drawContext.canvas.nativeCanvas.apply {
         if (drawTop) {
-            drawText("90°N", leftEdge, topBaseline, paint)
-            drawText("180°E", rightEdge - paint.measureText("180°E"), topBaseline, paint)
+            drawText(topLat, leftEdge, topBaseline, paint)
+            drawText(rightLon, rightEdge - paint.measureText(rightLon), topBaseline, paint)
         }
         if (drawBottom) {
-            drawText("180°W", leftEdge, bottomBaseline, paint)
-            drawText("90°S", rightEdge - paint.measureText("90°S"), bottomBaseline, paint)
+            drawText(leftLon, leftEdge, bottomBaseline, paint)
+            drawText(bottomLat, rightEdge - paint.measureText(bottomLat), bottomBaseline, paint)
         }
     }
+}
+
+private fun formatLat(lat: Double): String {
+    val rounded = lat.roundToInt().coerceIn(-90, 90)
+    if (rounded == 0) return "0°"
+    val hemisphere = if (rounded > 0) "N" else "S"
+    return "${abs(rounded)}°$hemisphere"
+}
+
+private fun formatLon(lon: Double): String {
+    val rounded = lon.roundToInt()
+    if (rounded == 0) return "0°"
+    val hemisphere = if (rounded > 0) "E" else "W"
+    return "${abs(rounded)}°$hemisphere"
 }
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawClusters(

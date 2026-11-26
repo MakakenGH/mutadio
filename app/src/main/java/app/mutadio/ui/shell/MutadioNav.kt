@@ -64,12 +64,7 @@ val Tab.testTag: String
         Tab.LIBRARY -> "tab-library"
     }
 
-fun tabForRoute(route: String?): Tab? = when (route) {
-    Routes.EXPLORE -> Tab.EXPLORE
-    Routes.PLAYER -> Tab.NOW
-    Routes.LIBRARY -> Tab.LIBRARY
-    else -> null
-}
+fun tabForRoute(route: String?): Tab? = Tab.entries.firstOrNull { it.route == route }
 
 @Composable
 internal fun MutadioNavHost(
@@ -84,6 +79,7 @@ internal fun MutadioNavHost(
     accent: Accent,
     reduceMotion: Boolean,
     onExport: () -> Unit,
+    onTuneStation: (Station, List<Station>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     NavHost(
@@ -96,7 +92,7 @@ internal fun MutadioNavHost(
                 state = exploreState,
                 onQueryChange = exploreViewModel::setQuery,
                 onOpenStation = { station ->
-                    navController.openStation(graph, station)
+                    navController.openStation(station, onTuneStation)
                 },
                 onToggleFavourite = graph.libraryRepository::toggleFavourite,
                 onOpenMap = {
@@ -136,7 +132,7 @@ internal fun MutadioNavHost(
                 onSelect = mapViewModel::select,
                 onClearSelection = mapViewModel::clearSelection,
                 onOpenStation = { station, queue ->
-                    graph.playbackRepository.tune(station, queue)
+                    onTuneStation(station, queue)
                     mapViewModel.clearSelection()
                     navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                 },
@@ -172,7 +168,7 @@ internal fun MutadioNavHost(
                 favourites = libraryState.favourites,
                 recents = libraryState.recents,
                 onOpenStation = { station ->
-                    navController.openStation(graph, station)
+                    navController.openStation(station, onTuneStation)
                 },
                 onToggleFavourite = libraryViewModel::toggleFavourite,
                 onExport = onExport,
@@ -181,7 +177,10 @@ internal fun MutadioNavHost(
     }
 }
 
-private fun NavHostController.openStation(graph: AppGraph, station: Station) {
-    graph.playbackRepository.tune(station)
+private fun NavHostController.openStation(
+    station: Station,
+    onTuneStation: (Station, List<Station>) -> Unit,
+) {
+    onTuneStation(station, emptyList())
     navigate(Routes.PLAYER) { launchSingleTop = true }
 }

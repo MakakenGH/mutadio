@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+ system splash: same phosphor background and arc mark. -->
+    <style name="Theme.Mutadio" parent="Theme.Mutadio.Base">
+        <item name="android:windowSplashScreenBackground">@color/mutadio_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/mutadio_background</item>
+    </style>
+</resources>

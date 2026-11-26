@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.Mutadio" parent="android:Theme.Material.NoActionBar">
+    <!--
+      Shared platform theme. Theme.Mutadio in values/ and values-v31/ both
+      inherit from this base so the API 31 splash variant can add its own
+      window attributes without inheriting itself.
+    -->
+    <style name="Theme.Mutadio.Base" parent="android:Theme.Material.NoActionBar">
         <item name="android:fontFamily">@font/jetbrains_mono_regular</item>
         <item name="android:windowBackground">@color/mutadio_background</item>
         <item name="android:colorAccent">@color/mutadio_accent</item>
@@ -9,4 +14,6 @@
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowActionModeOverlay">true</item>
     </style>
+
+    <style name="Theme.Mutadio" parent="Theme.Mutadio.Base" />
 </resources>
