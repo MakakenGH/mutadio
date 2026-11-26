@@ -32,13 +32,13 @@ class GlyphGrid(
     fun put(x: Int, y: Int, level: Float) {
         val column = x.coerceIn(0, cols - 1)
         val row = y.coerceIn(0, rows - 1)
-        levels[row * cols + column] = level.coerceIn(0f, 1f)
+        levels[row * cols + column] = sanitize(level)
     }
 
     /** Writes [level] only when the cell is inside the grid. */
     fun putSafe(x: Int, y: Int, level: Float) {
         if (x < 0 || x >= cols || y < 0 || y >= rows) return
-        levels[y * cols + x] = level.coerceIn(0f, 1f)
+        levels[y * cols + x] = sanitize(level)
     }
 
     fun levelAt(x: Int, y: Int): Float {
@@ -60,8 +60,11 @@ class GlyphGrid(
         return out.toString()
     }
 
+    private fun sanitize(level: Float): Float =
+        if (level.isFinite()) level.coerceIn(0f, 1f) else 0f
+
     private fun indexFor(level: Float): Int =
-        (level.coerceIn(0f, 1f) * (ramp.length - 1)).roundToInt()
+        (sanitize(level) * (ramp.length - 1)).roundToInt()
 
     companion object {
         const val DEFAULT_RAMP = " ·:-=+*#%@"

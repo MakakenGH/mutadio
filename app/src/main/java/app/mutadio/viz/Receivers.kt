@@ -1,10 +1,6 @@
 package app.mutadio.viz
 
-import kotlin.math.atan2
-import kotlin.math.cos
 import kotlin.math.floor
-import kotlin.math.sin
-import kotlin.math.sqrt
 import kotlin.random.Random
 
 /**
@@ -29,6 +25,19 @@ object Receivers {
 private const val COLS = 48
 private const val ROWS = 22
 private const val MAX_DELTA_SECONDS = 0.1f
+
+// StrictMath keeps the golden ASCII stable across JVM/Android libm variants.
+private fun sinStrict(value: Float): Float =
+    java.lang.StrictMath.sin(value.toDouble()).toFloat()
+
+private fun cosStrict(value: Float): Float =
+    java.lang.StrictMath.cos(value.toDouble()).toFloat()
+
+private fun atan2Strict(y: Float, x: Float): Float =
+    java.lang.StrictMath.atan2(y.toDouble(), x.toDouble()).toFloat()
+
+private fun sqrtStrict(value: Float): Float =
+    java.lang.StrictMath.sqrt(value.toDouble()).toFloat()
 
 private fun deltaSeconds(lastMs: Long, nowMs: Long): Float {
     if (lastMs < 0L) return 0f
@@ -85,7 +94,9 @@ private object MatrixReceiver : Receiver {
         grid.clear()
         val delta = clock.advance(nowMs)
         val baseSpeed = 3f + spectrum.energy * 15f
-        val headLevel = (0.95f + 0.05f * spectrum.treble).coerceIn(0f, 1f)
+        // Treble moves the head across the visible ramp: '+' at quiet highs,
+        // '#'/'*' in the middle and a bright '@' at the top.
+        val headLevel = (0.60f + 0.40f * spectrum.treble).coerceIn(0f, 1f)
         val columns = grid.cols.coerceAtMost(COLS)
 
         for (column in 0 until columns) {
@@ -146,9 +157,9 @@ private object StarfieldReceiver : Receiver {
             if (radius[star] > 1.12f) radius[star] -= 1.1f
 
             val distance = radius[star]
-            val x = (centreX + cos(angle[star]) * distance * centreX)
+            val x = (centreX + cosStrict(angle[star]) * distance * centreX)
                 .toInt()
-            val y = (centreY + sin(angle[star]) * distance * centreY)
+            val y = (centreY + sinStrict(angle[star]) * distance * centreY)
                 .toInt()
             val fade = 0.55f + 0.45f * distance
             val level = (LAYER_LEVEL[layer] * fade).coerceIn(0f, 1f)
@@ -193,8 +204,8 @@ private object TunnelReceiver : Receiver {
         val pulse = spectrum.bass * 0.10f
         val wobbleDepth = spectrum.treble * 0.12f
         val outward = (clock.seconds * RING_SPEED + pulse) / RING_SPACING
-        val phaseSin = sin(clock.seconds * 1.1f + phase)
-        val phaseCos = cos(clock.seconds * 1.1f + phase)
+        val phaseSin = sinStrict(clock.seconds * 1.1f + phase)
+        val phaseCos = cosStrict(clock.seconds * 1.1f + phase)
         var index = 0
 
         for (row in 0 until grid.rows) {
@@ -235,10 +246,10 @@ private object TunnelReceiver : Receiver {
             for (column in 0 until cols) {
                 val nx = (column - centreX) / safeX
                 val ny = (row - centreY) / safeY
-                distance[index] = sqrt(nx * nx + ny * ny) / RING_SPACING
-                val angle3 = atan2(ny, nx) * 3f
-                sin3[index] = sin(angle3) / RING_SPACING
-                cos3[index] = cos(angle3) / RING_SPACING
+                distance[index] = sqrtStrict(nx * nx + ny * ny) / RING_SPACING
+                val angle3 = atan2Strict(ny, nx) * 3f
+                sin3[index] = sinStrict(angle3) / RING_SPACING
+                cos3[index] = cosStrict(angle3) / RING_SPACING
                 index += 1
             }
         }
@@ -280,6 +291,7 @@ private object SkylineReceiver : Receiver {
         val columns = grid.cols.coerceAtMost(COLS)
         val buildingLevel = 0.30f + 0.05f * spectrum.energy
         val blink = (clock.seconds * 2f).toInt()
+        val bands = spectrum.bands
 
         for (column in 0 until columns) {
             val sourceColumn = (column + offset).mod(COLS)
@@ -302,8 +314,12 @@ private object SkylineReceiver : Receiver {
                     grid.putSafe(column, row, buildingLevel)
                     continue
                 }
+                if (bands.isEmpty()) {
+                    grid.putSafe(column, row, buildingLevel)
+                    continue
+                }
                 val band = 8 + (sourceColumn * 17 + row * 7) % 24
-                val windowLevel = 0.35f + 0.6f * spectrum.bands[band]
+                val windowLevel = 0.35f + 0.6f * bands[band]
                 grid.putSafe(column, row, windowLevel.coerceIn(0f, 1f))
             }
         }
@@ -331,6 +347,7 @@ private object SpectrumReceiver : Receiver {
     override fun frame(grid: GlyphGrid, spectrum: Spectrum, nowMs: Long) {
         grid.clear()
         val delta = clock.advance(nowMs)
+        if (spectrum.bands.isEmpty()) return
         val reflectionRows = minOf(REFLECTION_ROWS, grid.rows / 3)
         val baseline = (grid.rows - reflectionRows - 1).coerceAtLeast(0)
         val mainRows = baseline + 1

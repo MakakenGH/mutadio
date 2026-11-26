@@ -36,6 +36,7 @@ import app.mutadio.ui.theme.AccentPalette
 import app.mutadio.ui.theme.LocalMutadioPalette
 import app.mutadio.ui.theme.MutadioType
 import app.mutadio.viz.GlyphGrid
+import app.mutadio.viz.Receiver
 import app.mutadio.viz.Receivers
 import app.mutadio.viz.VisualizerSource
 import kotlin.math.min
@@ -78,13 +79,13 @@ fun ReceiverPanel(
 
     var frameVersion by remember { mutableIntStateOf(0) }
     var synthetic by remember { mutableStateOf(false) }
-
-    LaunchedEffect(receiver) {
-        receiver.reset(RECEIVER_SEED)
-        frameVersion++
-    }
+    val receiverState = remember { ReceiverState() }
 
     LaunchedEffect(source, receiver, playing, animate, resumed) {
+        // Background/screen-off never draws, including the reduced-motion
+        // one-frame path.
+        if (!resumed) return@LaunchedEffect
+
         fun drawFrame() {
             val nowMs = SystemClock.elapsedRealtime()
             val spectrum = source.spectrum(nowMs, playing)
@@ -93,19 +94,19 @@ fun ReceiverPanel(
             frameVersion++
         }
 
-        if (!animate) {
-            drawFrame()
-            return@LaunchedEffect
+        // Reset and the first frame happen in the same effect, so a receiver
+        // change cannot show the previous receiver's grid for a frame.
+        if (receiverState.receiver !== receiver) {
+            receiver.reset(RECEIVER_SEED)
+            receiverState.receiver = receiver
         }
-        if (!resumed) return@LaunchedEffect
+        drawFrame()
+        if (!animate) return@LaunchedEffect
 
-        var lastDrawnNanos = 0L
+        var lastDrawnNanos = System.nanoTime()
         while (true) {
             withFrameNanos { nanos ->
-                if (
-                    lastDrawnNanos == 0L ||
-                    nanos - lastDrawnNanos >= FRAME_INTERVAL_NANOS
-                ) {
+                if (nanos - lastDrawnNanos >= FRAME_INTERVAL_NANOS) {
                     lastDrawnNanos = nanos
                     drawFrame()
                 }
@@ -129,7 +130,7 @@ fun ReceiverPanel(
                 size.width / grid.cols.toFloat(),
                 size.height / grid.rows.toFloat(),
             )
-            if (cell <= 0f) return@Canvas
+            if (!cell.isFinite() || cell <= 0f) return@Canvas
 
             val gridWidth = cell * grid.cols
             val gridHeight = cell * grid.rows
@@ -137,7 +138,7 @@ fun ReceiverPanel(
             val offsetY = (size.height - gridHeight) / 2f
             paints.resize(cell)
 
-            val metrics = paints.bright.fontMetrics
+            val metrics = paints.fontMetrics()
             val baselineOffset =
                 (cell - (metrics.descent - metrics.ascent)) / 2f - metrics.ascent
             val canvas = drawContext.canvas.nativeCanvas
@@ -238,12 +239,26 @@ private class GlyphPaints(
         private set
 
     private var lastCell = -1f
+    private val reusableMetrics = Paint.FontMetrics()
+
+    fun fontMetrics(): Paint.FontMetrics {
+        bright.getFontMetrics(reusableMetrics)
+        return reusableMetrics
+    }
 
     fun resize(cell: Float) {
         if (cell == lastCell) return
         lastCell = cell
 
-        val textSize = cell * 1.05f
+        // measureText includes letter spacing, so it must be zero before the
+        // advance is measured; otherwise a resize reuses the old cell's
+        // spacing and the glyphs drift out of their cells.
+        dim.letterSpacing = 0f
+        mid.letterSpacing = 0f
+        accent.letterSpacing = 0f
+        bright.letterSpacing = 0f
+
+        val textSize = cell * GlyphMetrics.DEFAULT_TEXT_SIZE_SCALE
         dim.textSize = textSize
         mid.textSize = textSize
         accent.textSize = textSize
@@ -252,14 +267,12 @@ private class GlyphPaints(
         // A monospace glyph is narrower than its cell. Extra letter spacing
         // advances each character by exactly one cell, and the inset centres
         // the glyph inside that cell.
-        val advance = bright.measureText("M")
-        val extra = (cell - advance).coerceAtLeast(0f)
-        val spacing = if (textSize > 0f) extra / textSize else 0f
-        dim.letterSpacing = spacing
-        mid.letterSpacing = spacing
-        accent.letterSpacing = spacing
-        bright.letterSpacing = spacing
-        glyphInset = extra / 2f
+        val metrics = GlyphMetrics.compute(cell, bright.measureText("M"))
+        dim.letterSpacing = metrics.letterSpacingEm
+        mid.letterSpacing = metrics.letterSpacingEm
+        accent.letterSpacing = metrics.letterSpacingEm
+        bright.letterSpacing = metrics.letterSpacingEm
+        glyphInset = metrics.glyphInsetPx
     }
 
     private fun tonePaint(typeface: Typeface, color: Color): Paint =
@@ -270,6 +283,41 @@ private class GlyphPaints(
             isSubpixelText = true
         }
 }
+
+/** Spacing and baseline-independent metrics for one monospace glyph cell. */
+internal data class GlyphMetrics(
+    val textSizePx: Float,
+    val letterSpacingEm: Float,
+    val glyphInsetPx: Float,
+) {
+    companion object {
+        const val DEFAULT_TEXT_SIZE_SCALE = 1.05f
+
+        /**
+         * [advanceAtZeroSpacingPx] must be measured with `letterSpacing = 0`.
+         * The returned spacing makes a monospace advance exactly [cellPx].
+         */
+        fun compute(
+            cellPx: Float,
+            advanceAtZeroSpacingPx: Float,
+            textSizeScale: Float = DEFAULT_TEXT_SIZE_SCALE,
+        ): GlyphMetrics {
+            require(cellPx.isFinite() && cellPx > 0f) { "cell must be positive" }
+            require(advanceAtZeroSpacingPx.isFinite() && advanceAtZeroSpacingPx >= 0f) {
+                "advance must be non-negative"
+            }
+            val textSize = cellPx * textSizeScale
+            val extra = (cellPx - advanceAtZeroSpacingPx).coerceAtLeast(0f)
+            return GlyphMetrics(
+                textSizePx = textSize,
+                letterSpacingEm = if (textSize > 0f) extra / textSize else 0f,
+                glyphInsetPx = extra / 2f,
+            )
+        }
+    }
+}
+
+private class ReceiverState(var receiver: Receiver? = null)
 
 private fun toneFor(index: Int, level: Float): Int = when {
     index >= 8 -> if (level >= 0.97f) TONE_BRIGHT else TONE_ACCENT

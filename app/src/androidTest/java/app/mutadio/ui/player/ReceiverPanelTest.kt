@@ -2,6 +2,7 @@ package app.mutadio.ui.player
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.toArgb
@@ -53,17 +54,11 @@ class ReceiverPanelTest {
         val first = awaitStableFrame()
         rule.mainClock.advanceTimeBy(2_000)
         rule.waitForIdle()
-        val second = rule.onRoot().captureToImage().toPixelMap()
+        val second = capture()
 
-        val tones = setOf(
-            GreenPalette.dim.toArgb(),
-            GreenPalette.mid.toArgb(),
-            GreenPalette.accent.toArgb(),
-            GreenPalette.bright.toArgb(),
-        )
         assertTrue(
             "the receiver should draw glyphs over the surface",
-            first.buffer.any { pixel -> pixel in tones },
+            first.buffer.any { pixel -> pixel in toneColors() },
         )
         assertTrue(
             "reduced motion must not advance the receiver",
@@ -73,16 +68,69 @@ class ReceiverPanelTest {
     }
 
     /**
+     * A -> B -> A captures must be byte-identical. The static receiver grid does
+     * not change during a size change; if resize() measured its advance with
+     * the previous cell's letter spacing, the final A frame's glyphs would be
+     * shifted or compressed relative to the first A frame.
+     */
+    @Test
+    fun resizing_recomputes_glyph_metrics() {
+        val source = VisualizerSource(PcmTap(), SyntheticSpectrum(seed = 5))
+        val panelWidth = mutableStateOf(320.dp)
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            MutadioTheme {
+                Box(modifier = Modifier.size(panelWidth.value, 200.dp)) {
+                    ReceiverPanel(
+                        source = source,
+                        receiverId = "spectrum",
+                        playing = false,
+                        accent = Accent.GREEN,
+                        animate = false,
+                    )
+                }
+            }
+        }
+
+        rule.waitForIdle()
+        val wide = awaitStableFrame()
+        rule.runOnIdle { panelWidth.value = 160.dp }
+        rule.waitForIdle()
+        val narrow = capture()
+        assertTrue(
+            "the narrow panel should still draw tone-coloured glyphs",
+            narrow.buffer.any { pixel -> pixel in toneColors() },
+        )
+
+        rule.runOnIdle { panelWidth.value = 320.dp }
+        rule.waitForIdle()
+        val wideAgain = capture()
+        assertTrue(
+            "resizing back must reproduce the original glyph positions",
+            wide.buffer.contentEquals(wideAgain.buffer),
+        )
+    }
+
+    private fun capture(): PixelMap = rule.onRoot().captureToImage().toPixelMap()
+
+    private fun toneColors(): Set<Int> = setOf(
+        GreenPalette.dim.toArgb(),
+        GreenPalette.mid.toArgb(),
+        GreenPalette.accent.toArgb(),
+        GreenPalette.bright.toArgb(),
+    )
+
+    /**
      * The first frame can legitimately be redrawn once when the activity
      * reaches RESUMED, so wait for two identical captures before proving that
      * the panel then stays still.
      */
     private fun awaitStableFrame(): PixelMap {
-        var previous = rule.onRoot().captureToImage().toPixelMap()
+        var previous = capture()
         repeat(10) {
             rule.mainClock.advanceTimeBy(100)
             rule.waitForIdle()
-            val next = rule.onRoot().captureToImage().toPixelMap()
+            val next = capture()
             if (next.buffer.contentEquals(previous.buffer)) return next
             previous = next
         }

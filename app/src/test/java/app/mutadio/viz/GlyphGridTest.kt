@@ -93,6 +93,19 @@ class GlyphGridTest {
     }
 
     @Test
+    fun `non finite levels are neutralised instead of reaching rounding`() {
+        val grid = GlyphGrid()
+
+        grid.put(0, 0, Float.NaN)
+        grid.put(1, 0, Float.POSITIVE_INFINITY)
+        grid.putSafe(2, 0, Float.NEGATIVE_INFINITY)
+
+        assertThat(grid.levelAt(0, 0)).isEqualTo(0f)
+        assertThat(grid.levelAt(1, 0)).isEqualTo(0f)
+        assertThat(grid.toAscii()).isEqualTo(blankGrid())
+    }
+
+    @Test
     fun `clear forgets every cell`() {
         val grid = GlyphGrid()
         grid.put(7, 3, 1f)
