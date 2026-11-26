@@ -1,5 +1,7 @@
 package app.mutadio.ui.map
 
+import android.graphics.Paint
+import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -7,11 +9,13 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -21,15 +25,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PointMode
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.res.ResourcesCompat
+import app.mutadio.R
 import app.mutadio.core.geo.MapSample
 import app.mutadio.core.geo.MapSampler
 import app.mutadio.core.geo.MapViewport
@@ -62,8 +76,25 @@ fun WorldMapCanvas(
     selected: StationCluster? = null,
 ) {
     val palette = LocalMutadioPalette.current
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val safeDrawing = WindowInsets.safeDrawing
+    val safeLeft = safeDrawing.getLeft(density, layoutDirection).toFloat()
+    val safeTop = safeDrawing.getTop(density).toFloat()
+    val safeRight = safeDrawing.getRight(density, layoutDirection).toFloat()
+    val safeBottom = safeDrawing.getBottom(density).toFloat()
     val samples = remember(dots, viewport) { MapSampler.sample(dots, viewport) }
-    val hitRadiusPx = with(LocalDensity.current) { 24.dp.toPx() }
+    val hitRadiusPx = with(density) { 24.dp.toPx() }
+    val labelPaint = remember(context, palette.dim, density) {
+        Paint().apply {
+            isAntiAlias = true
+            typeface = ResourcesCompat.getFont(context, R.font.jetbrains_mono_regular)
+                ?: Typeface.MONOSPACE
+            color = palette.dim.toArgb()
+            textSize = with(density) { 10.sp.toPx() }
+        }
+    }
     val currentViewport by rememberUpdatedState(viewport)
     val currentClusters by rememberUpdatedState(clusters)
     val currentOnViewportChange by rememberUpdatedState(onViewportChange)
@@ -100,6 +131,9 @@ fun WorldMapCanvas(
                     onTap = { offset ->
                         if (size.width == 0 || size.height == 0) return@detectTapGestures
                         val map = worldRect(size.width.toFloat(), size.height.toFloat())
+                        // The letterbox is console chrome, not map: a tap on an
+                        // edge cluster's overhang must not open the sheet.
+                        if (!map.contains(offset)) return@detectTapGestures
                         val hit = nearestCluster(
                             tap = offset,
                             map = map,
@@ -125,27 +159,37 @@ fun WorldMapCanvas(
             },
     ) {
         val map = worldRect(size.width, size.height)
-        val frameWidth = 1.dp.toPx()
-        drawLine(
+        // The whole screen is a dot-matrix console; the brighter land field is
+        // the instrument's viewport inside it.
+        drawLattice(color = palette.dim.copy(alpha = 0.30f))
+        drawRect(
             color = palette.line,
-            start = Offset(0f, map.top),
-            end = Offset(size.width, map.top),
-            strokeWidth = frameWidth,
+            topLeft = map.topLeft,
+            size = map.size,
+            style = Stroke(width = 1.dp.toPx()),
         )
-        drawLine(
-            color = palette.line,
-            start = Offset(0f, map.bottom),
-            end = Offset(size.width, map.bottom),
-            strokeWidth = frameWidth,
-        )
-        drawLandDots(samples = samples, color = palette.dim.copy(alpha = 0.55f), map = map)
-        drawClusters(
-            clusters = clusters,
-            viewport = viewport,
-            accent = palette.accent,
-            bright = palette.bright,
-            selected = selected,
+        drawLandField(
+            samples = samples,
             map = map,
+            color = palette.dim.copy(alpha = 0.55f),
+        )
+        clipRect(left = map.left, top = map.top, right = map.right, bottom = map.bottom) {
+            drawClusters(
+                clusters = clusters,
+                viewport = viewport,
+                accent = palette.accent,
+                bright = palette.bright,
+                selected = selected,
+                map = map,
+            )
+        }
+        drawBandLabels(
+            map = map,
+            paint = labelPaint,
+            safeLeft = safeLeft,
+            safeTop = safeTop,
+            safeRight = safeRight,
+            safeBottom = safeBottom,
         )
     }
 }
@@ -192,17 +236,13 @@ fun WorldMapPreview(
             .testTag("map-preview"),
     ) {
         Canvas(modifier = Modifier.fillMaxSize().padding(12.dp)) {
-            val dot = 1.4.dp.toPx()
-            samples.forEach { sample ->
-                drawRect(
-                    color = landColor,
-                    topLeft = Offset(
-                        sample.x * size.width - dot / 2f,
-                        sample.y * size.height - dot / 2f,
-                    ),
-                    size = Size(dot, dot),
-                )
-            }
+            // Keep the preview's land field at the same 2:1 aspect as the
+            // full map instead of stretching it into the 160 dp card.
+            drawLandField(
+                samples = samples,
+                map = worldRect(size.width, size.height),
+                color = landColor,
+            )
         }
         Column(
             modifier = Modifier
@@ -235,21 +275,93 @@ fun WorldMapPreview(
     }
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLandDots(
+/** A faint fixed-pitch dot lattice so the letterbox is a console, not a void. */
+private fun DrawScope.drawLattice(color: Color) {
+    val step = 16.dp.toPx()
+    val dot = 1.2.dp.toPx()
+    val points = ArrayList<Offset>()
+    var x = step / 2f
+    while (x < size.width) {
+        var y = step / 2f
+        while (y < size.height) {
+            points += Offset(x, y)
+            y += step
+        }
+        x += step
+    }
+    // One draw call for the whole console lattice, batched like the land
+    // field, so the extra chrome dots stay cheap to render.
+    drawPoints(
+        points = points,
+        pointMode = PointMode.Points,
+        color = color,
+        strokeWidth = dot,
+        cap = StrokeCap.Square,
+    )
+}
+
+/** Shared land-dot field for the full map and the Explore preview. */
+private fun DrawScope.drawLandField(
     samples: List<MapSample>,
-    color: Color,
     map: Rect,
+    color: Color,
 ) {
     val dot = 1.4.dp.toPx()
+    val points = ArrayList<Offset>(samples.size)
     samples.forEach { sample ->
-        drawRect(
-            color = color,
-            topLeft = Offset(
-                map.left + sample.x * map.width - dot / 2f,
-                map.top + sample.y * map.height - dot / 2f,
-            ),
-            size = Size(dot, dot),
+        points += Offset(
+            map.left + sample.x * map.width,
+            map.top + sample.y * map.height,
         )
+    }
+    drawPoints(
+        points = points,
+        pointMode = PointMode.Points,
+        color = color,
+        strokeWidth = dot,
+        cap = StrokeCap.Square,
+    )
+}
+
+/**
+ * Small viewport labels, drawn outside the frame only when that space is
+ * clear of the top chrome and the safe-area bottom. Short/landscape canvases
+ * omit the labels rather than draw them under chrome or a display cutout.
+ */
+private fun DrawScope.drawBandLabels(
+    map: Rect,
+    paint: Paint,
+    safeLeft: Float,
+    safeTop: Float,
+    safeRight: Float,
+    safeBottom: Float,
+) {
+    if (map.width <= 0f || map.height <= 0f) return
+    val gap = 6.dp.toPx()
+    val pad = 6.dp.toPx()
+    val chrome = 56.dp.toPx()
+    val textSize = paint.textSize
+    val leftEdge = maxOf(map.left + pad, safeLeft + pad)
+    val rightEdge = minOf(map.right - pad, size.width - safeRight - pad)
+
+    // Only place labels outside the band when that space is clear of the top
+    // bar/status area and the navigation area. A short or landscape canvas
+    // keeps the frame but omits the labels rather than drawing them under
+    // chrome or a cutout.
+    val topBaseline = map.top - gap
+    val drawTop = topBaseline - textSize >= safeTop + chrome
+    val bottomBaseline = map.bottom + gap + textSize
+    val drawBottom = bottomBaseline <= size.height - safeBottom
+
+    drawContext.canvas.nativeCanvas.apply {
+        if (drawTop) {
+            drawText("90°N", leftEdge, topBaseline, paint)
+            drawText("180°E", rightEdge - paint.measureText("180°E"), topBaseline, paint)
+        }
+        if (drawBottom) {
+            drawText("180°W", leftEdge, bottomBaseline, paint)
+            drawText("90°S", rightEdge - paint.measureText("90°S"), bottomBaseline, paint)
+        }
     }
 }
 
@@ -263,7 +375,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawClusters(
 ) {
     clusters.forEach { cluster ->
         val (x, y) = WorldProjection.normalized(viewport, cluster.centerLat, cluster.centerLon)
-        if (x !in -0.05f..1.05f || y !in -0.05f..1.05f) return@forEach
+        if (x !in 0f..1f || y !in 0f..1f) return@forEach
         val radius = (3f + sqrt(cluster.count.toFloat())).dp.toPx()
             .coerceAtMost(14.dp.toPx())
         val center = Offset(map.left + x * map.width, map.top + y * map.height)
@@ -290,7 +402,7 @@ private fun nearestCluster(
     var bestDistanceSq = radiusPx * radiusPx
     clusters.forEach { cluster ->
         val (x, y) = WorldProjection.normalized(viewport, cluster.centerLat, cluster.centerLon)
-        if (x !in -0.1f..1.1f || y !in -0.1f..1.1f) return@forEach
+        if (x !in 0f..1f || y !in 0f..1f) return@forEach
         val dx = map.left + x * map.width - tap.x
         val dy = map.top + y * map.height - tap.y
         val distanceSq = dx * dx + dy * dy

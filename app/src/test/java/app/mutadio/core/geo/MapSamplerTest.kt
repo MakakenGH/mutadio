@@ -53,10 +53,12 @@ class MapSamplerTest {
     }
 
     @Test
-    fun `an explicit preview stride samples every fourth dot`() {
-        val sampled = MapSampler.sample(dots, MapViewport(), stride = 4)
+    fun `an explicit stride override changes the sample count`() {
+        val default = MapSampler.sample(dots, MapViewport())
+        val dense = MapSampler.sample(dots, MapViewport(), stride = 2)
 
-        assertThat(sampled).hasSize(MapSampler.sample(dots, MapViewport(zoom = 1f)).size)
+        assertThat(dense.size).isGreaterThan(default.size)
+        assertThat(dense.toSet()).hasSize(dense.size)
     }
 
     private fun singleBit(column: Int, row: Int): ByteArray {

@@ -108,9 +108,13 @@ class MapViewModel(
 
     /**
      * Selects the cell nearest [cellLat]/[cellLon]. A tap more than one cell
-     * away is treated as blank space and closes the sheet. The canvas already
-     * performs the 24 dp screen hit test; this geographic cutoff keeps direct
-     * calls (and giant cells at low zoom) honest.
+     * away is treated as blank space and closes the sheet.
+     *
+     * The canvas performs the 24 dp screen hit test and passes a cluster centre,
+     * so the cutoff is effectively bypassed on the normal path. It is retained
+     * deliberately as future-proofing for direct/non-canvas callers (and for
+     * the giant 12-degree cells at zoom 1): an unconnected geographic point
+     * must not silently select the nearest cluster on the other side of it.
      */
     fun select(cellLat: Double, cellLon: Double) {
         if (!cellLat.isFinite() || !cellLon.isFinite()) {

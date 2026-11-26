@@ -42,18 +42,50 @@ class WorldMapCanvasTest {
     fun tapping_a_cluster_hits_it_and_blank_space_reports_null() {
         val cluster = StationCluster(0.0, 0.0, listOf(equator))
         var tapped: StationCluster? = null
-        setCanvas(clusters = listOf(cluster), onTap = { tapped = it })
+        var tapCalls = 0
+        setCanvas(
+            clusters = listOf(cluster),
+            onTap = {
+                tapCalls++
+                tapped = it
+            },
+        )
 
         rule.onNodeWithTag("world-map-canvas").performTouchInput { click(center) }
         rule.mainClock.advanceTimeBy(500)
-        rule.runOnIdle { assertSame(cluster, tapped) }
+        rule.runOnIdle {
+            assertEquals(1, tapCalls)
+            assertSame(cluster, tapped)
+        }
 
         tapped = null
         rule.onNodeWithTag("world-map-canvas").performTouchInput {
             click(Offset(40f, 200f))
         }
         rule.mainClock.advanceTimeBy(500)
-        rule.runOnIdle { assertNull(tapped) }
+        rule.runOnIdle {
+            // The letterbox is chrome: it neither hits a cluster nor clears.
+            assertEquals(1, tapCalls)
+            assertNull(tapped)
+        }
+    }
+
+    @Test
+    fun taps_in_the_letterbox_do_not_hit_clusters_at_the_band_edge() {
+        val edge = StationCluster(90.0, 0.0, listOf(station("edge", 90.0, 0.0)))
+        var tapCalls = 0
+        setCanvas(clusters = listOf(edge), onTap = { tapCalls++ })
+
+        val size = rule.onNodeWithTag("world-map-canvas").fetchSemanticsNode().size
+        val mapWidth = if (size.width <= size.height * 2f) size.width.toFloat() else size.height * 2f
+        val mapTop = (size.height - mapWidth / 2f) / 2f
+
+        rule.onNodeWithTag("world-map-canvas").performTouchInput {
+            click(Offset(size.width / 2f, mapTop - 8f))
+        }
+        rule.mainClock.advanceTimeBy(500)
+
+        rule.runOnIdle { assertEquals(0, tapCalls) }
     }
 
     @Test
