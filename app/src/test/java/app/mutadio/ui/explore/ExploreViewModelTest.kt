@@ -96,6 +96,35 @@ class ExploreViewModelTest {
     }
 
     @Test
+    fun `clearing and retyping the same query clears pending`() = runTest {
+        val source = FakeExploreSource().apply {
+            searchHandler = { DirectoryResult(listOf(station), fromCache = false) }
+        }
+        val viewModel = viewModel(source)
+        advanceUntilIdle()
+
+        viewModel.setQuery("jazz")
+        advanceTimeBy(350)
+        runCurrent()
+        advanceUntilIdle()
+        assertThat(viewModel.state.value.isQueryPending).isFalse()
+        source.searchCalls.clear()
+
+        viewModel.setQuery("")
+        advanceTimeBy(100)
+        viewModel.setQuery("jazz")
+        assertThat(viewModel.state.value.isQueryPending).isTrue()
+
+        advanceTimeBy(350)
+        runCurrent()
+        advanceUntilIdle()
+
+        assertThat(viewModel.state.value.isQueryPending).isFalse()
+        assertThat(viewModel.state.value.query).isEqualTo("jazz")
+        assertThat(source.searchCalls.map { it.query }).containsExactly("jazz")
+    }
+
+    @Test
     fun `a slow earlier response never overwrites a newer search`() = runTest {
         val jazz = station("jazz", "Jazz FM")
         val source = FakeExploreSource().apply {

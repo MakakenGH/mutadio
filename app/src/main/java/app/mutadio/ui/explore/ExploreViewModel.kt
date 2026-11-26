@@ -50,7 +50,7 @@ class ExploreViewModel(
     )
     val state: StateFlow<ExploreUiState> = _state.asStateFlow()
 
-    private val queryInput = MutableStateFlow("")
+    private val queryInput = MutableStateFlow(QueryInput("", 0L))
     private val filterInput = MutableStateFlow(initialFilters)
     private val refreshTicks = MutableStateFlow(0L)
 
@@ -68,8 +68,12 @@ class ExploreViewModel(
     }
 
     fun setQuery(q: String) {
+        if (_state.value.query == q) return
         _state.update { it.copy(query = q, isQueryPending = q.isNotBlank()) }
-        queryInput.value = q
+        // The epoch keeps a clear-then-retype of the same text distinct after
+        // debounce; without it distinctUntilChanged would drop the reload and
+        // leave isQueryPending stuck forever.
+        queryInput.update { QueryInput(query = q, epoch = it.epoch + 1) }
     }
 
     fun applyFilters(f: StationFilters) {
@@ -108,7 +112,7 @@ class ExploreViewModel(
             queryInput.debounce(QUERY_DEBOUNCE_MS).distinctUntilChanged(),
             filterInput,
             refreshTicks,
-        ) { query, filters, tick -> Request(query, filters, tick) }
+        ) { query, filters, tick -> Request(query.query, filters, tick, query.epoch) }
             .distinctUntilChanged()
             .flatMapLatest { request -> flow<Unit> { load(request) } }
             .launchIn(viewModelScope)
@@ -203,10 +207,16 @@ class ExploreViewModel(
         null
     }
 
+    private data class QueryInput(
+        val query: String,
+        val epoch: Long,
+    )
+
     private data class Request(
         val query: String,
         val filters: StationFilters,
         val tick: Long,
+        val epoch: Long,
     )
 
     private companion object {

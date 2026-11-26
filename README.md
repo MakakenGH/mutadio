@@ -60,7 +60,8 @@ All user data is app-private under `filesDir` (usually
 - Cache data and the HTTP cache live under `cacheDir` and can be cleared by the
   system at any time.
 
-`android:allowBackup="false"` keeps these files out of Android cloud backup.
+`android:allowBackup="false"` plus `res/xml/data_extraction_rules.xml` keeps
+these files out of Android cloud backup and device-to-device transfer.
 Uninstalling the app removes them. `EXPORT LIBRARY` in Settings writes the
 library JSON to a destination you choose with the system document picker.
 

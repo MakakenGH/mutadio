@@ -10,10 +10,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
@@ -85,7 +89,10 @@ fun SettingsSheet(
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json"),
     ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        if (uri == null) {
+            exportStatus = "CANCELLED"
+            return@rememberLauncherForActivityResult
+        }
         val result = runCatching {
             val json = exportJson()
             val stream = context.contentResolver.openOutputStream(uri)
@@ -101,6 +108,11 @@ fun SettingsSheet(
         containerColor = palette.surface,
         contentColor = palette.bright,
         scrimColor = Color.Black.copy(alpha = 0.6f),
+        contentWindowInsets = {
+            WindowInsets.safeDrawing.only(
+                WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal,
+            )
+        },
         dragHandle = {
             Box(
                 modifier = Modifier
@@ -215,7 +227,11 @@ fun SettingsSheet(
             Spacer(modifier = Modifier.height(20.dp))
             TerminalAction(
                 label = "EXPORT LIBRARY",
-                onClick = { exportLauncher.launch("mutadio-library.json") },
+                onClick = {
+                    exportStatus = null
+                    runCatching { exportLauncher.launch("mutadio-library.json") }
+                        .onFailure { exportStatus = "EXPORT FAILED" }
+                },
                 modifier = Modifier.testTag("settings-export"),
             )
             exportStatus?.let { status ->
@@ -223,7 +239,11 @@ fun SettingsSheet(
                 Text(
                     text = status,
                     style = MutadioType.micro,
-                    color = if (status == "EXPORTED") palette.accent else palette.error,
+                    color = when (status) {
+                        "EXPORTED" -> palette.accent
+                        "CANCELLED" -> palette.dim
+                        else -> palette.error
+                    },
                     modifier = Modifier.testTag("settings-export-status"),
                 )
             }
