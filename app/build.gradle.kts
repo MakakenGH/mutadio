@@ -48,6 +48,15 @@ android {
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
+
+    testOptions {
+        unitTests.all {
+            it.systemProperty(
+                "mutadio.updateGoldens",
+                System.getProperty("mutadio.updateGoldens") ?: "false",
+            )
+        }
+    }
 }
 
 dependencies {

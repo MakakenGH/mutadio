@@ -1,0 +1,2 @@
+# Golden receiver frames are fixed-width ASCII grids: trailing spaces are cells.
+app/src/test/resources/goldens/** -whitespace

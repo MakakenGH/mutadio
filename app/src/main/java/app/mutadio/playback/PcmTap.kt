@@ -28,7 +28,7 @@ data class PcmFrame(
  * No Android or Media3 types are used here; the audio sink supplies the
  * elapsed-realtime timestamps.
  */
-class PcmTap internal constructor(
+open class PcmTap internal constructor(
     private val lock: ReentrantLock,
 ) {
 
@@ -74,7 +74,7 @@ class PcmTap internal constructor(
     /** Elapsed-realtime timestamp of the newest published buffer, or 0. */
     val lastCapturedAtMs: Long get() = lastCaptureMs
 
-    fun onFormat(sampleRateHz: Int, channelCount: Int, encoding: Int) {
+    open fun onFormat(sampleRateHz: Int, channelCount: Int, encoding: Int) {
         // Every configure means a new decode session, even when the values are
         // unchanged; never publish audio from the previous session as current.
         lock.lock()

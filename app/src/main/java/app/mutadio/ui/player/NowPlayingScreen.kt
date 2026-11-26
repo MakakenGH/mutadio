@@ -32,11 +32,8 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import app.mutadio.core.model.Station
 import app.mutadio.playback.PlaybackUiState
 import app.mutadio.playback.stationOrNull
 import app.mutadio.ui.common.stationMeta
@@ -46,9 +43,9 @@ import app.mutadio.ui.theme.MutadioType
 
 /**
  * NOW: a bordered receiver panel over the top ~55%, then the station, its
- * meta/track lines and the transport. The visualizer slot is generic so Task 9
- * can pass the real receiver panel; until then the station initials sit
- * underneath it. The panel is decorative to TalkBack.
+ * meta/track lines and the transport. The visualizer slot is generic; the
+ * shell passes the real glyph [ReceiverPanel] and it paints the panel surface
+ * and border. The panel is decorative to TalkBack.
  *
  * [sleepActive]/[sleepRemainingMs] extend the briefed signature so the active
  * timer can be shown; they default off so the stateless screen still works
@@ -82,8 +79,7 @@ fun NowPlayingScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp)
             .testTag("now-playing"),
     ) {
-        ReceiverPanel(
-            station = station,
+        ReceiverFrame(
             receiver = receiver,
             visualizer = visualizer,
             onNextReceiver = onNextReceiver,
@@ -289,8 +285,7 @@ fun NowPlayingScreen(
 }
 
 @Composable
-private fun ReceiverPanel(
-    station: Station?,
+private fun ReceiverFrame(
     receiver: PlayerReceiver,
     visualizer: @Composable (Modifier) -> Unit,
     onNextReceiver: () -> Unit,
@@ -299,9 +294,7 @@ private fun ReceiverPanel(
     val palette = LocalMutadioPalette.current
 
     Box(
-        modifier = modifier
-            .background(palette.surface)
-            .border(width = 1.dp, color = palette.line),
+        modifier = modifier.background(palette.surface),
     ) {
         Box(
             modifier = Modifier
@@ -309,12 +302,6 @@ private fun ReceiverPanel(
                 .clearAndSetSemantics { },
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                text = station?.let { stationInitials(it.name) } ?: "◍",
-                style = MutadioType.display.copy(fontSize = 48.sp),
-                color = palette.dim.copy(alpha = 0.8f),
-                textAlign = TextAlign.Center,
-            )
             visualizer(Modifier.fillMaxSize())
         }
 
@@ -427,24 +414,6 @@ private fun TryNextStation(onClick: () -> Unit) {
             color = palette.error,
         )
     }
-}
-
-/** One or two letters from the station name for the pre-visualizer panel. */
-internal fun stationInitials(name: String): String {
-    val words = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
-    if (words.size == 1) {
-        return words.single()
-            .filter { it.isLetterOrDigit() }
-            .take(2)
-            .uppercase()
-            .ifEmpty { "◍" }
-    }
-    val letters = words.mapNotNull { word -> word.firstOrNull { it.isLetterOrDigit() } }
-    return letters
-        .take(2)
-        .joinToString(separator = "")
-        .uppercase()
-        .ifEmpty { "◍" }
 }
 
 internal fun formatSleepRemaining(remainingMs: Long): String {

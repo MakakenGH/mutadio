@@ -37,24 +37,31 @@ internal class TapPublishGuard(
  * and limit are untouched for AudioTrack.
  *
  * Media3 1.5.1 signatures: `configure(Format, int, int[])` and
- * `handleBuffer(ByteBuffer, long, int)` from [AudioSink].
+ * `handleBuffer(ByteBuffer, long, int)` from [AudioSink]. The injectable
+ * `reportTapFailure` exists so tests can observe the boundary without Android's
+ * `Log`.
  */
 @OptIn(UnstableApi::class)
 class TapAudioSink(
     delegate: AudioSink,
     private val tap: PcmTap,
+    reportTapFailure: (Throwable) -> Unit = { failure ->
+        Log.e("TapAudioSink", "visualizer tap failed; playback continues", failure)
+    },
 ) : ForwardingAudioSink(delegate) {
 
-    private val publishGuard = TapPublishGuard { failure ->
-        Log.e(TAG, "visualizer tap failed; playback continues", failure)
-    }
+    private val publishGuard = TapPublishGuard(reportTapFailure)
 
     override fun configure(
         format: Format,
         specifiedBufferSize: Int,
         outputChannels: IntArray?,
     ) {
-        tap.onFormat(format.sampleRate, format.channelCount, format.pcmEncoding)
+        // A malformed format or a tap defect must not break audio configuration
+        // either; this uses the same first-failure boundary as handleBuffer.
+        publishGuard.run {
+            tap.onFormat(format.sampleRate, format.channelCount, format.pcmEncoding)
+        }
         super.configure(format, specifiedBufferSize, outputChannels)
     }
 
@@ -69,9 +76,5 @@ class TapAudioSink(
             tap.publish(buffer.duplicate(), SystemClock.elapsedRealtime())
         }
         return super.handleBuffer(buffer, presentationTimeUs, encodedAudioBytes)
-    }
-
-    private companion object {
-        const val TAG = "TapAudioSink"
     }
 }

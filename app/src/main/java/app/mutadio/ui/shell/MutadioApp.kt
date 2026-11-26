@@ -54,6 +54,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import app.mutadio.AppGraph
 import app.mutadio.BuildConfig
+import app.mutadio.core.data.Settings
 import app.mutadio.playback.PcmTap
 import app.mutadio.ui.explore.ExploreViewModel
 import app.mutadio.ui.library.LibraryViewModel
@@ -70,12 +71,12 @@ fun MutadioApp(graph: AppGraph) {
     val settings by graph.settingsRepository.settings.collectAsStateWithLifecycle()
 
     MutadioTheme(accent = settings.accent) {
-        MutadioShell(graph)
+        MutadioShell(graph, settings)
     }
 }
 
 @Composable
-private fun MutadioShell(graph: AppGraph) {
+private fun MutadioShell(graph: AppGraph, settings: Settings) {
     val palette = LocalMutadioPalette.current
     val navController = rememberNavController()
     val context = LocalContext.current
@@ -163,6 +164,8 @@ private fun MutadioShell(graph: AppGraph) {
                     libraryState = libraryState,
                     playerViewModel = playerViewModel,
                     playerState = playerState,
+                    accent = settings.accent,
+                    reduceMotion = settings.reduceMotion,
                     onExport = exportLibrary,
                 )
             }

@@ -1,22 +1,20 @@
 package app.mutadio.ui.player
 
+import app.mutadio.viz.Receivers
+
 /** One receiver style offered by the Now Playing corner label. */
 data class PlayerReceiver(val id: String, val label: String)
 
 /**
- * The receiver catalogue until Task 9 introduces the real `Receivers.all`.
- * Keeping the ids and labels in one place means the screen, the settings
- * cycling and the eventual receiver panel cannot drift apart.
+ * The screen-facing view of [Receivers.all]. Keeping the ids and labels here
+ * means the Now Playing label, receiver cycling and the renderer cannot drift
+ * apart, while the visualizer itself stays Android-free.
  */
 object PlayerReceivers {
 
-    val all: List<PlayerReceiver> = listOf(
-        PlayerReceiver(id = "matrix", label = "MATRIX"),
-        PlayerReceiver(id = "starfield", label = "STARFIELD"),
-        PlayerReceiver(id = "tunnel", label = "TUNNEL"),
-        PlayerReceiver(id = "skyline", label = "SKYLINE"),
-        PlayerReceiver(id = "spectrum", label = "SPECTRUM"),
-    )
+    val all: List<PlayerReceiver> = Receivers.all.map {
+        PlayerReceiver(id = it.id, label = it.label)
+    }
 
     fun byId(id: String): PlayerReceiver =
         all.firstOrNull { it.id == id } ?: all.first()

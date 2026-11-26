@@ -6,7 +6,9 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import app.mutadio.AppGraph
+import app.mutadio.core.model.Accent
 import app.mutadio.core.model.Station
+import app.mutadio.playback.PlaybackUiState
 import app.mutadio.ui.explore.ExploreScreen
 import app.mutadio.ui.explore.ExploreUiState
 import app.mutadio.ui.explore.ExploreViewModel
@@ -16,6 +18,7 @@ import app.mutadio.ui.library.LibraryViewModel
 import app.mutadio.ui.player.NowPlayingScreen
 import app.mutadio.ui.player.PlayerUiState
 import app.mutadio.ui.player.PlayerViewModel
+import app.mutadio.ui.player.ReceiverPanel
 
 enum class Tab {
     EXPLORE,
@@ -68,6 +71,8 @@ internal fun MutadioNavHost(
     libraryState: LibraryUiState,
     playerViewModel: PlayerViewModel,
     playerState: PlayerUiState,
+    accent: Accent,
+    reduceMotion: Boolean,
     onExport: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -100,9 +105,16 @@ internal fun MutadioNavHost(
                 state = playerState.playback,
                 isFavourite = playerState.isFavourite,
                 receiverId = playerState.receiverId,
-                // Task 9 passes the real ReceiverPanel here; until then the
-                // screen's station-initials placeholder is the whole panel.
-                visualizer = {},
+                visualizer = { modifier ->
+                    ReceiverPanel(
+                        source = graph.visualizerSource,
+                        receiverId = playerState.receiverId,
+                        playing = playerState.playback is PlaybackUiState.Playing,
+                        accent = accent,
+                        animate = !reduceMotion,
+                        modifier = modifier,
+                    )
+                },
                 onTogglePlay = playerViewModel::togglePlay,
                 onToggleFavourite = playerViewModel::toggleFavourite,
                 onSleep = playerViewModel::setSleep,
