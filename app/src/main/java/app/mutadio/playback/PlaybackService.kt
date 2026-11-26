@@ -57,6 +57,7 @@ class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private lateinit var library: LibraryRepository
     private lateinit var settings: SettingsRepository
+    private lateinit var pcmTap: PcmTap
 
     private val playbackQueue = PlaybackQueue()
     private val fallback = FallbackController()
@@ -88,6 +89,7 @@ class PlaybackService : MediaSessionService() {
         val graph = (application as MutadioApplication).graph
         library = graph.libraryRepository
         settings = graph.settingsRepository
+        pcmTap = graph.pcmTap
 
         setMediaNotificationProvider(
             DefaultMediaNotificationProvider.Builder(this)
@@ -102,6 +104,7 @@ class PlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
         player = ExoPlayer.Builder(this)
+            .setRenderersFactory(TapRenderersFactory(this, pcmTap))
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)

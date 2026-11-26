@@ -7,7 +7,10 @@ import app.mutadio.core.data.SettingsRepository
 import app.mutadio.core.explore.ExploreRepository
 import app.mutadio.core.net.HttpFactory
 import app.mutadio.core.net.RadioBrowserClient
+import app.mutadio.playback.PcmTap
 import app.mutadio.playback.PlaybackRepository
+import app.mutadio.viz.SyntheticSpectrum
+import app.mutadio.viz.VisualizerSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -32,6 +35,14 @@ class AppGraph(context: Context) {
     )
 
     val exploreRepository = ExploreRepository(directory)
+
+    /**
+     * One tap shared by the playback service (audio thread writes) and the NOW
+     * screen (UI thread reads), plus the single spectrum source built on it.
+     */
+    val pcmTap = PcmTap()
+
+    val visualizerSource = VisualizerSource(pcmTap, SyntheticSpectrum())
 
     private val playbackScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 

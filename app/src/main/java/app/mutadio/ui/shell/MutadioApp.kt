@@ -1,8 +1,10 @@
 package app.mutadio.ui.shell
 
 import android.content.Intent
+import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
@@ -26,10 +28,16 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -46,12 +54,15 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import app.mutadio.AppGraph
 import app.mutadio.BuildConfig
+import app.mutadio.playback.PcmTap
 import app.mutadio.ui.explore.ExploreViewModel
 import app.mutadio.ui.library.LibraryViewModel
 import app.mutadio.ui.player.PlayerViewModel
 import app.mutadio.ui.theme.LocalMutadioPalette
 import app.mutadio.ui.theme.MutadioTheme
 import app.mutadio.ui.theme.MutadioType
+import java.util.Locale
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 
 @Composable
@@ -139,7 +150,7 @@ private fun MutadioShell(graph: AppGraph) {
                 .windowInsetsPadding(WindowInsets.safeDrawing),
         ) {
             if (!fullScreen) {
-                WordmarkBar()
+                WordmarkBar(tap = graph.pcmTap)
             }
 
             Box(modifier = Modifier.weight(1f)) {
@@ -184,54 +195,150 @@ private fun MutadioShell(graph: AppGraph) {
 }
 
 @Composable
-private fun WordmarkBar() {
+private fun WordmarkBar(tap: PcmTap) {
     val palette = LocalMutadioPalette.current
     val settingsInteraction = remember { MutableInteractionSource() }
     val settingsPressed by settingsInteraction.collectIsPressedAsState()
+    var diagnosticsVisible by remember { mutableStateOf(false) }
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(56.dp)
-            .padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = "MUTADIO",
-            style = MutadioType.display.copy(fontWeight = FontWeight.Bold),
-            color = palette.accent,
-        )
-        Spacer(modifier = Modifier.width(10.dp))
-        Text(
-            text = "v${BuildConfig.VERSION_NAME}",
-            style = MutadioType.micro,
-            color = palette.dim,
-            modifier = Modifier.padding(top = 8.dp),
-        )
-        Spacer(modifier = Modifier.weight(1f))
-        Box(
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
             modifier = Modifier
-                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                .semantics { contentDescription = "Settings" }
-                .background(
-                    if (settingsPressed) palette.accent.copy(alpha = 0.06f) else Color.Transparent,
-                )
-                .clickable(
-                    interactionSource = settingsInteraction,
-                    indication = null,
-                    onClick = {},
-                )
-                .padding(horizontal = 4.dp),
-            contentAlignment = Alignment.Center,
+                .fillMaxWidth()
+                .height(56.dp)
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "SET",
-                style = MutadioType.meta,
-                color = palette.mid,
+                text = "MUTADIO",
+                style = MutadioType.display.copy(fontWeight = FontWeight.Bold),
+                color = palette.accent,
+                modifier = Modifier
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onLongPress = {
+                                if (BuildConfig.DEBUG) {
+                                    diagnosticsVisible = !diagnosticsVisible
+                                }
+                            },
+                        )
+                    }
+                    .semantics { contentDescription = "MUTADIO" },
             )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = "v${BuildConfig.VERSION_NAME}",
+                style = MutadioType.micro,
+                color = palette.dim,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+            Spacer(modifier = Modifier.weight(1f))
+            Box(
+                modifier = Modifier
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .semantics { contentDescription = "Settings" }
+                    .background(
+                        if (settingsPressed) {
+                            palette.accent.copy(alpha = 0.06f)
+                        } else {
+                            Color.Transparent
+                        },
+                    )
+                    .clickable(
+                        interactionSource = settingsInteraction,
+                        indication = null,
+                        onClick = {},
+                    )
+                    .padding(horizontal = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "SET",
+                    style = MutadioType.meta,
+                    color = palette.mid,
+                )
+            }
+        }
+
+        if (BuildConfig.DEBUG && diagnosticsVisible) {
+            TapDiagnostics(tap)
         }
     }
 }
+
+/**
+ * Debug-only tap readout, revealed by long-pressing MUTADIO. Release builds
+ * never compose it. It reports the audio tap directly, so it does not perturb
+ * the visualizer's smoothing or steal its snapshot array.
+ */
+@Composable
+private fun TapDiagnostics(tap: PcmTap) {
+    val palette = LocalMutadioPalette.current
+    var framesPerSecond by remember { mutableFloatStateOf(0f) }
+    var lastFrameAgeMs by remember { mutableLongStateOf(-1L) }
+    var synthetic by remember { mutableStateOf(true) }
+    var fps by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(tap) {
+        var lastCount = tap.framesPublished
+        var lastAt = SystemClock.elapsedRealtime()
+        while (true) {
+            delay(500)
+            val now = SystemClock.elapsedRealtime()
+            val count = tap.framesPublished
+            val elapsed = (now - lastAt).coerceAtLeast(1L)
+            framesPerSecond = (count - lastCount) * 1_000f / elapsed
+            val capturedAt = tap.lastCapturedAtMs
+            lastFrameAgeMs = if (capturedAt > 0L) {
+                (now - capturedAt).coerceAtLeast(0L)
+            } else {
+                -1L
+            }
+            synthetic = lastFrameAgeMs < 0L || lastFrameAgeMs > 2_000L
+            lastCount = count
+            lastAt = now
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        var frames = 0
+        var windowStartNanos = 0L
+        while (true) {
+            withFrameNanos { nanos ->
+                if (windowStartNanos == 0L) windowStartNanos = nanos
+                frames += 1
+                val elapsed = nanos - windowStartNanos
+                if (elapsed >= 1_000_000_000L) {
+                    fps = frames * 1_000_000_000f / elapsed
+                    frames = 0
+                    windowStartNanos = nanos
+                }
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(palette.surface)
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+    ) {
+        val age = if (lastFrameAgeMs < 0L) "--" else "$lastFrameAgeMs ms"
+        Text(
+            text = "TAP ${formatRate(framesPerSecond)} f/s · AGE $age",
+            style = MutadioType.micro,
+            color = palette.mid,
+        )
+        Text(
+            text = "SYNTHETIC ${if (synthetic) "yes" else "no"} · UI " +
+                "${formatRate(fps)} fps",
+            style = MutadioType.micro,
+            color = if (synthetic) palette.warning else palette.dim,
+        )
+    }
+}
+
+private fun formatRate(value: Float): String = String.format(Locale.US, "%.1f", value)
 
 @Composable
 private fun MutadioTabBar(
